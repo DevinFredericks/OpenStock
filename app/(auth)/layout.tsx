@@ -13,7 +13,7 @@ const Layout = async ({ children }: { children : React.ReactNode }) => {
 
     const session = await getSession();
 
-    if (session?.user) redirect('/dashboard')
+    if (session?.user) redirect('/command-center')
 
     const locale = await getLocale();
     const t = await getTranslations('AuthLayout');

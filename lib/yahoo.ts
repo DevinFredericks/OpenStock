@@ -46,12 +46,13 @@ export type YahooDailyQuote = {
     changePercent: number;
     currency: string;
     name: string;
+    time?: number; // unix seconds of the last trade (meta.regularMarketTime), when Yahoo sends it
 };
 
 type YahooChartJson = {
     chart?: {
         result?: Array<{
-            meta?: { currency?: string; shortName?: string; longName?: string; regularMarketPrice?: number; fulldayChange?: number; regularMarketChangePercent?: number };
+            meta?: { currency?: string; shortName?: string; longName?: string; regularMarketPrice?: number; regularMarketTime?: number; fulldayChange?: number; regularMarketChangePercent?: number };
             indicators?: { quote?: Array<{ close?: (number | null)[] }> };
         }>;
     };
@@ -74,5 +75,6 @@ export function dailyQuoteFromChart(json: unknown, fallbackCurrency = 'USD'): Ya
         changePercent: meta?.regularMarketChangePercent ?? (prev ? (change / prev) * 100 : 0),
         currency: result.meta?.currency || fallbackCurrency,
         name: result.meta?.longName || result.meta?.shortName || '',
+        ...(typeof meta?.regularMarketTime === 'number' ? { time: meta.regularMarketTime } : {}),
     };
 }

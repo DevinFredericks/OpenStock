@@ -867,3 +867,25 @@ html[dir="rtl"] .num,
 html[dir="rtl"] .mono {
     unicode-bidi: plaintext;
 }
+
+/* ============ Market Wizards Terminal ============ */
+
+@layer utilities {
+    .tm-field { @apply flex min-w-0 flex-col gap-1.5; }
+    .tm-input {
+        @apply h-10 w-full min-w-0 rounded-[10px] border border-line bg-page px-3 text-[14px] text-foreground outline-none transition-colors placeholder:text-faint focus:border-brand;
+    }
+    textarea.tm-input { @apply h-auto min-h-24 py-2 leading-relaxed; }
+    select.tm-input { @apply pr-8; }
+    .tm-hint { @apply text-[12px] text-faint; }
+    .tm-planned {
+        @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.06em];
+        background: oklch(0.75 0.12 85 / 0.14);
+        color: oklch(0.85 0.11 85);
+    }
+    .tm-actual {
+        @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.06em];
+        background: var(--brand-soft);
+        color: var(--brand-ink);
+    }
+}

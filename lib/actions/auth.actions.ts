@@ -90,7 +90,7 @@ export const signInWithEmail = async ({ email, password }: SignInFormData) => {
 export const signInWithSocial = async (provider: 'google' | 'github') => {
     try {
         const { url } = await auth.api.signInSocial({
-            body: { provider, callbackURL: '/dashboard', errorCallbackURL: '/sign-in' },
+            body: { provider, callbackURL: '/command-center', errorCallbackURL: '/sign-in' },
         });
         return { success: true, url }
     } catch (e) {

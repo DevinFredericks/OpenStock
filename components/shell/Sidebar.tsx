@@ -4,7 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { BookOpen, Code2, Heart, Info, LayoutDashboard, LifeBuoy, LogOut, Search, Star } from "lucide-react";
+import { BookOpen, Briefcase, Code2, Gauge, Heart, Info, LayoutDashboard, LifeBuoy, LogOut, Newspaper, NotebookPen, Search, Settings, ShieldAlert, Sparkles, Star, Target } from "lucide-react";
 import { openSearch } from "@/components/SearchCommand";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { signOut } from "@/lib/actions/auth.actions";
@@ -16,6 +16,20 @@ type SidebarProps = {
     user: User;
     watchlist: { symbol: string; company: string }[];
 };
+
+// Market Wizards Terminal navigation. Market Overview keeps the original dashboard route.
+const NAV = [
+    { href: '/command-center', label: 'Command Center', icon: Gauge },
+    { href: '/portfolio', label: 'Portfolio', icon: Briefcase },
+    { href: '/watchlist', label: 'Watchlists', icon: Star },
+    { href: '/opportunities', label: 'Opportunities', icon: Target },
+    { href: '/dashboard', label: 'Market Overview', icon: LayoutDashboard },
+    { href: '/research', label: 'AI Research', icon: Sparkles },
+    { href: '/briefings', label: 'Daily Briefings', icon: Newspaper },
+    { href: '/journal', label: 'Investment Journal', icon: NotebookPen },
+    { href: '/risk', label: 'Risk Management', icon: ShieldAlert },
+    { href: '/settings', label: 'Settings', icon: Settings },
+] as const;
 
 const RESOURCES = [
     { href: '/help', label: 'help', icon: LifeBuoy },
@@ -38,7 +52,7 @@ const Sidebar = ({ user, watchlist }: SidebarProps) => {
 
     return (
         <aside className="sidebar">
-            <Link href="/dashboard" className="px-2 pt-1 pb-2" aria-label={t('homeAria')}>
+            <Link href="/command-center" className="px-2 pt-1 pb-2" aria-label={t('homeAria')}>
                 <Image src="/assets/images/logo.png" alt="OpenStock" width={150} height={38} priority />
             </Link>
 
@@ -49,13 +63,12 @@ const Sidebar = ({ user, watchlist }: SidebarProps) => {
             </button>
 
             <nav className="flex flex-col gap-0.5">
-                <Link href="/dashboard" className={cn('side-item', pathname === '/dashboard' && 'is-active')}>
-                    <LayoutDashboard /> {t('overview')}
-                </Link>
-                <Link href="/watchlist" className={cn('side-item', pathname === '/watchlist' && 'is-active')}>
-                    <Star /> <span className="flex-1">{t('watchlist')}</span>
-                    <span className="num text-xs text-faint">{watchlist.length}</span>
-                </Link>
+                {NAV.map(({ href, label, icon: Icon }) => (
+                    <Link key={href} href={href} className={cn('side-item h-8', (pathname === href || pathname.startsWith(`${href}/`)) && 'is-active')}>
+                        <Icon /> <span className="flex-1">{label}</span>
+                        {href === '/watchlist' && <span className="num text-xs text-faint">{watchlist.length}</span>}
+                    </Link>
+                ))}
             </nav>
 
             <div className="flex min-h-0 flex-col gap-1">

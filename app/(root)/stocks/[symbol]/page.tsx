@@ -7,6 +7,7 @@ import StockSentimentCard from "@/components/stocks/StockSentimentCard";
 import AlphaiNewsCard from "@/components/stocks/AlphaiNewsCard";
 import StockChart from "@/components/stocks/StockChart";
 import Panel from "@/components/Panel";
+import InvestmentPlanSection from "@/components/terminal/InvestmentPlanSection";
 import {
     TECHNICAL_ANALYSIS_WIDGET_CONFIG,
     COMPANY_PROFILE_WIDGET_CONFIG,
@@ -119,6 +120,9 @@ export default async function StockDetails({ params }: StockDetailsPageProps) {
                 </div>
 
                 <div className="flex min-w-0 flex-col gap-3">
+                    <Suspense fallback={null}>
+                        <InvestmentPlanSection symbol={symbol} />
+                    </Suspense>
                     <Suspense fallback={<TechnicalsPanel tvSymbol={tvSymbol} locale={locale} loading />}>
                         <Technicals symbol={symbol} tvSymbol={tvSymbol} locale={locale} />
                     </Suspense>

@@ -48,7 +48,7 @@ const SignUp = () => {
         try {
             const result = await signUpWithEmail(data);
             if (result.success) {
-                router.push('/dashboard');
+                router.push('/command-center');
                 return;
             }
             toast.error(t('failed'), {

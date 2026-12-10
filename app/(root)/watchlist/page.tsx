@@ -15,6 +15,10 @@ import AddToListButton from '@/components/watchlist/AddToListButton';
 import Panel from '@/components/Panel';
 import { LocalizedDataFreshness } from '@/components/DataFreshness';
 import { SearchButton } from '@/components/SearchCommand';
+import WatchlistColumnPicker from '@/components/terminal/WatchlistColumnPicker';
+import { requireUserIdForRead } from '@/lib/better-auth/auth';
+import { getPlansBySymbol, getSettings } from '@/lib/terminal/portfolio.server';
+import type { WatchlistColumnId } from '@/lib/terminal/watchlist-columns';
 
 const RowsSkeleton = ({ rows = 4 }: { rows?: number }) => (
     <div className="row-list" aria-busy="true">
@@ -28,8 +32,10 @@ const RowsSkeleton = ({ rows = 4 }: { rows?: number }) => (
     </div>
 );
 
-async function Symbols({ symbols, lists }: { symbols: string[]; lists: { id: string; name: string }[] }) {
-    return <WatchlistTable initialRows={await getWatchlistData(symbols)} lists={lists} />;
+async function Symbols({ symbols, lists, columns }: { symbols: string[]; lists: { id: string; name: string }[]; columns: WatchlistColumnId[] }) {
+    const userId = await requireUserIdForRead();
+    const [rows, plans] = await Promise.all([getWatchlistData(symbols), getPlansBySymbol(userId, symbols)]);
+    return <WatchlistTable initialRows={rows} lists={lists} plans={plans} columns={columns} />;
 }
 
 async function News({ symbols }: { symbols: string[] }) {
@@ -38,12 +44,13 @@ async function News({ symbols }: { symbols: string[] }) {
 
 // DB reads render first; everything from Finnhub streams in behind skeletons.
 export default async function WatchlistPage({ searchParams }: { searchParams: Promise<{ list?: string }> }) {
-    const [params, items, alerts, lists, t] = await Promise.all([
+    const [params, items, alerts, lists, t, settings] = await Promise.all([
         searchParams,
         getUserWatchlist(),
         getUserAlerts(),
         getWatchlistLists(),
         getTranslations('WatchlistPage'),
+        requireUserIdForRead().then((id) => getSettings(id)),
     ]);
     const symbols: string[] = items.map((item: { symbol: string }) => item.symbol);
     const activeAlerts = alerts.filter((a: { triggered?: boolean }) => !a.triggered).length;
@@ -79,9 +86,9 @@ export default async function WatchlistPage({ searchParams }: { searchParams: Pr
 
             <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(300px,360px)]">
                 <div className="flex min-w-0 flex-col gap-3">
-                    <Panel title={t('symbolsTitle')} sub={t('symbolsSub')}>
+                    <Panel title={t('symbolsTitle')} sub={t('symbolsSub')} action={<WatchlistColumnPicker columns={settings.watchlistColumns} />}>
                         <Suspense fallback={<RowsSkeleton rows={Math.max(1, Math.min(symbols.length, 6))} />}>
-                            <Symbols symbols={symbols} lists={listOptions} />
+                            <Symbols symbols={symbols} lists={listOptions} columns={settings.watchlistColumns} />
                         </Suspense>
                     </Panel>
                     <Panel title={t('newsTitle')} sub={symbols.length ? t('newsSubWatched') : t('newsSubGeneral')}>

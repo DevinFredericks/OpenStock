@@ -14,11 +14,56 @@ import { SearchButton } from "@/components/SearchCommand";
 import { formatNumber, formatPrice } from "@/lib/utils";
 import { hasFinnhubQuotes } from "@/lib/markets";
 import type { getWatchlistData } from "@/lib/actions/finnhub.actions";
+import { distanceToEntry, plannedEntry, rewardToRisk } from "@/lib/terminal/calc";
+import { PLAN_STATUS_LABELS, TIMEFRAME_LABELS, type PlanStatus, type Timeframe } from "@/lib/terminal/types";
+import { percent, price as fmtPrice } from "@/lib/terminal/format";
+import type { WatchlistColumnId, WatchlistPlan } from "@/lib/terminal/watchlist-columns";
+import { LocalTime } from "@/components/terminal/DataStatus";
 
 type Row = Awaited<ReturnType<typeof getWatchlistData>>[number];
 const SUGGESTIONS = ['AAPL', 'NVDA', 'MSFT', 'TSLA', 'AMZN'];
 
-export default function WatchlistTable({ initialRows, lists = [] }: { initialRows: Row[]; lists?: { id: string; name: string }[] }) {
+// Plan columns (terminal): rendered after the market columns. `columns` undefined keeps the original table.
+const PLAN_COLUMNS: { id: WatchlistColumnId; label: string }[] = [
+    { id: 'entry', label: 'Planned entry' },
+    { id: 'distanceToEntry', label: 'To entry' },
+    { id: 'stop', label: 'Planned stop' },
+    { id: 'target', label: 'Target' },
+    { id: 'rewardRisk', label: 'R:R' },
+    { id: 'timeframe', label: 'Timeframe' },
+    { id: 'thesis', label: 'Thesis' },
+    { id: 'status', label: 'Status' },
+    { id: 'lastAnalysis', label: 'Last analysis' },
+];
+
+function planCell(id: WatchlistColumnId, plan: WatchlistPlan | undefined, price: number) {
+    if (!plan) return <span className="text-faint">—</span>;
+    switch (id) {
+        case 'entry':
+            return plan.entryLow !== null && plan.entryHigh !== null && plan.entryLow !== plan.entryHigh
+                ? `${fmtPrice(plan.entryLow)}–${fmtPrice(plan.entryHigh)}`
+                : fmtPrice(plan.entryLow ?? plan.entryHigh);
+        case 'distanceToEntry': {
+            const d = distanceToEntry(price || null, plan.entryLow, plan.entryHigh);
+            return d === 0 ? <span className="text-up">In range</span> : percent(d === null ? null : -d, { signed: true });
+        }
+        case 'stop': return fmtPrice(plan.stopLoss);
+        case 'target': return fmtPrice(plan.target);
+        case 'rewardRisk': {
+            const rr = rewardToRisk(plannedEntry(plan.entryLow, plan.entryHigh), plan.stopLoss, plan.target);
+            return rr === null ? '—' : `${rr.toFixed(1)}R`;
+        }
+        case 'timeframe': return plan.timeframe ? TIMEFRAME_LABELS[plan.timeframe as Timeframe] ?? plan.timeframe : '—';
+        case 'thesis': return plan.thesis ? <span className="block max-w-64 truncate whitespace-nowrap text-[12.5px]" title={plan.thesis}>{plan.thesis}</span> : '—';
+        case 'status': return <span className="pill h-6 px-2">{PLAN_STATUS_LABELS[plan.status as PlanStatus] ?? plan.status}</span>;
+        case 'lastAnalysis': return <LocalTime iso={plan.lastAnalysisAt} fallback="Never" />;
+        default: return null;
+    }
+}
+
+export default function WatchlistTable({ initialRows, lists = [], plans = {}, columns }: { initialRows: Row[]; lists?: { id: string; name: string }[]; plans?: Record<string, WatchlistPlan>; columns?: WatchlistColumnId[] }) {
+    const shown = new Set(columns ?? ['price', 'changePercent']);
+    const planColumns = columns ? PLAN_COLUMNS.filter((c) => shown.has(c.id)) : [];
     const t = useTranslations('WatchlistTableRow');
     const th = useTranslations('WatchlistTable.headers');
     const [baseRows, setBaseRows] = useState(initialRows);
@@ -56,10 +101,11 @@ export default function WatchlistTable({ initialRows, lists = [] }: { initialRow
                 <thead>
                     <tr>
                         <th className="@max-[560px]:truncate">{th('company')}</th>
-                        <th className="is-num @max-[560px]:w-[112px]">{th('price')}</th>
-                        <th className="is-num @max-[560px]:hidden">{t('today')}</th>
+                        {shown.has('price') && <th className="is-num @max-[560px]:w-[112px]">{th('price')}</th>}
+                        {shown.has('changePercent') && <th className="is-num @max-[560px]:hidden">{t('today')}</th>}
                         <th className="is-num @max-[740px]:hidden">{th('change')}</th>
                         <th className="is-num @max-[660px]:hidden">{th('marketCap')}</th>
+                        {planColumns.map((c) => <th key={c.id} className={c.id === 'thesis' || c.id === 'status' || c.id === 'timeframe' || c.id === 'lastAnalysis' ? '' : 'is-num'}>{c.label}</th>)}
                         <th className="w-[88px] @max-[560px]:w-[120px]"><span className="sr-only">{th('action')}</span></th>
                     </tr>
                 </thead>
@@ -79,13 +125,18 @@ export default function WatchlistTable({ initialRows, lists = [] }: { initialRow
                                     </span>
                                 </Link>
                             </td>
-                            <td className="is-num font-semibold text-foreground">
+                            {shown.has('price') && <td className="is-num font-semibold text-foreground">
                                 <PriceFlash value={row.price} className="px-1">{row.price ? formatPrice(row.price, row.currency) : '—'}</PriceFlash>
                                 <div className="mt-1 @min-[560px]:hidden"><ChangePill value={row.price ? row.changePercent : null} /></div>
-                            </td>
-                            <td className="is-num @max-[560px]:hidden"><ChangePill value={row.price ? row.changePercent : null} /></td>
+                            </td>}
+                            {shown.has('changePercent') && <td className="is-num @max-[560px]:hidden"><ChangePill value={row.price ? row.changePercent : null} /></td>}
                             <td className="is-num text-muted-foreground @max-[740px]:hidden">{row.price ? `${row.change > 0 ? '+' : ''}${row.change.toFixed(2)}` : '—'}</td>
                             <td className="is-num text-muted-foreground @max-[660px]:hidden">{row.marketCap ? formatNumber(row.marketCap) : '—'}</td>
+                            {planColumns.map((c) => (
+                                <td key={c.id} className={c.id === 'thesis' || c.id === 'status' || c.id === 'timeframe' || c.id === 'lastAnalysis' ? 'text-muted-foreground' : 'is-num'}>
+                                    {planCell(c.id, plans[row.symbol], row.price)}
+                                </td>
+                            ))}
                             <td>
                                 <div className="flex items-center justify-end gap-1">
                                     <AddToListMenu symbol={row.symbol} company={row.name} lists={lists} />
