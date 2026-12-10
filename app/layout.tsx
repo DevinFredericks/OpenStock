@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Plus_Jakarta_Sans, IBM_Plex_Mono, IBM_Plex_Sans_Arabic } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import {Toaster} from "@/components/ui/sonner";
-import OntoLaunchCard from "@/components/OntoLaunchCard";
 import "./globals.css";
 
 const jakarta = Plus_Jakarta_Sans({
@@ -42,7 +41,6 @@ export default function RootLayout({
             >
                 {children}
                 <Toaster/>
-                <OntoLaunchCard />
                 <Analytics />
             </body>
         </html>
