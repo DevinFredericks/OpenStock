@@ -23,6 +23,21 @@ export interface IPosition extends Document {
     exitPrice?: number;
     closedAt?: Date;
     notes?: string;
+    // Broker-reported (source 'ibkr'). Written only by sync; the UI never edits them.
+    broker?: {
+        accountId: string;
+        conid: number;
+        marketPrice?: number;
+        marketValue?: number;
+        unrealizedPnl?: number;
+        realizedPnl?: number;
+        asOf: Date;
+        snapshotId: string;
+        source: 'ibkr' | 'mock';
+    };
+    // A manual position the user reconciled into a broker position: kept for its history, left out of totals.
+    mergedIntoId?: Types.ObjectId;
+    mergedAt?: Date;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -46,12 +61,16 @@ const PositionSchema = new Schema<IPosition>(
         exitPrice: { type: Number, min: 0 },
         closedAt: { type: Date },
         notes: { type: String, trim: true, maxlength: 2000 },
+        broker: { type: Schema.Types.Mixed },
+        mergedIntoId: { type: Schema.Types.ObjectId, ref: 'Position' },
+        mergedAt: { type: Date },
     },
     { timestamps: true }
 );
 
 PositionSchema.index({ userId: 1, status: 1 });
 PositionSchema.index({ userId: 1, instrumentId: 1 });
+PositionSchema.index({ userId: 1, source: 1, externalId: 1 }, { unique: true, partialFilterExpression: { externalId: { $type: 'string' } } });
 
 const compiled: Model<IPosition> = (models?.Position as Model<IPosition>) || model<IPosition>('Position', PositionSchema);
 

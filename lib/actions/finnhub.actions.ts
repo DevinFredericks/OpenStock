@@ -432,3 +432,28 @@ export const searchStocks = cache(async (query?: string): Promise<StockWithWatch
         return [];
     }
 });
+
+// Market Wizards Terminal: next earnings date per US symbol within `days`, from Finnhub's earnings calendar (free
+// tier). One request for the whole window, cached 12 hours. Symbols with no scheduled report are absent; a failed
+// request returns null so callers can tell "no earnings" from "unknown".
+export async function getUpcomingEarnings(symbols: string[], days = 14): Promise<Record<string, string> | null> {
+    const wanted = new Set(symbols.filter((s) => hasFinnhubCompanyData(s)).map((s) => s.toUpperCase()));
+    if (wanted.size === 0 || FINNHUB_KEYS.length === 0) return wanted.size === 0 ? {} : null;
+    const from = new Date().toISOString().slice(0, 10);
+    const to = new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+    try {
+        const data = await fetchJSON<{ earningsCalendar?: { symbol?: string; date?: string }[] }>(
+            `${FINNHUB_BASE_URL}/calendar/earnings?from=${from}&to=${to}`,
+            43_200,
+        );
+        const out: Record<string, string> = {};
+        for (const e of data?.earningsCalendar ?? []) {
+            const sym = e.symbol?.toUpperCase();
+            if (sym && e.date && wanted.has(sym) && (!out[sym] || e.date < out[sym])) out[sym] = e.date;
+        }
+        return out;
+    } catch (e) {
+        logFailure('earnings calendar', [...wanted].join(','), e);
+        return null;
+    }
+}

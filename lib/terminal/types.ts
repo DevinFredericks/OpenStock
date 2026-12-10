@@ -42,7 +42,7 @@ export type Direction = 'long' | 'short';
 // How trustworthy a number is right now. Shown next to every price.
 export type DataStatus = 'realtime' | 'delayed' | 'stale' | 'unavailable';
 
-export type PriceSource = 'finnhub' | 'yahoo' | 'manual' | 'none';
+export type PriceSource = 'finnhub' | 'yahoo' | 'manual' | 'ibkr' | 'none';
 
 export type PricePoint = {
     price: number | null;

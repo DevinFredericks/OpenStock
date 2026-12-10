@@ -12,7 +12,7 @@ const TONE: Record<DataStatus, string> = {
     unavailable: 'text-down',
 };
 
-const SOURCE_LABEL: Record<PriceSource, string> = { finnhub: 'Finnhub', yahoo: 'Yahoo', manual: 'Manual mark', none: '' };
+const SOURCE_LABEL: Record<PriceSource, string> = { finnhub: 'Finnhub', yahoo: 'Yahoo', manual: 'Manual mark', ibkr: 'IBKR', none: '' };
 
 // "Delayed · Dec 10, 3:59 PM · Finnhub". The time is formatted after mount, in the viewer's time zone.
 export default function DataStatusLabel({ status, asOf, source, className }: { status: DataStatus; asOf?: string | null; source?: PriceSource; className?: string }) {

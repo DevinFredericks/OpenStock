@@ -17,6 +17,7 @@ export interface IInstrument extends Document {
     figi?: string;
     ibkrConid?: number; // reserved for the read-only IBKR sync
     multiplier: number; // 100 for most US equity options; 1 for shares
+    sector?: string; // IBKR industry, or Finnhub industry
     createdAt: Date;
     updatedAt: Date;
 }
@@ -34,12 +35,14 @@ const InstrumentSchema = new Schema<IInstrument>(
         figi: { type: String, uppercase: true, trim: true, maxlength: 12 },
         ibkrConid: { type: Number },
         multiplier: { type: Number, default: 1, min: 0 },
+        sector: { type: String, trim: true, maxlength: 80 },
     },
     { timestamps: true }
 );
 
 InstrumentSchema.index({ userId: 1, assetType: 1, symbol: 1, exchange: 1, currency: 1 }, { unique: true });
 InstrumentSchema.index({ userId: 1, dataSymbol: 1 });
+InstrumentSchema.index({ userId: 1, ibkrConid: 1 });
 
 const compiled: Model<IInstrument> = (models?.Instrument as Model<IInstrument>) || model<IInstrument>('Instrument', InstrumentSchema);
 

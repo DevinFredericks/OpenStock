@@ -8,6 +8,8 @@ import { positionModel } from '@/database/models/position.model';
 import { terminalSettingsModel } from '@/database/models/terminal-settings.model';
 import { briefingModel } from '@/database/models/briefing.model';
 import { investmentPlanModel } from '@/database/models/investment-plan.model';
+import { brokerConnectionModel } from '@/database/models/broker-connection.model';
+import { classifyPrice } from '@/lib/terminal/freshness';
 import {
     allocation,
     attentionReasons,
@@ -75,9 +77,11 @@ export type InstrumentView = {
     dataSymbol: string | null;
     isin: string | null;
     multiplier: number;
+    sector: string | null;
+    ibkrConid: number | null;
 };
 
-export const toInstrumentView = (i: Pick<IInstrument, 'assetType' | 'symbol' | 'exchange' | 'currency' | 'name' | 'dataSymbol' | 'isin' | 'multiplier'> & { _id: unknown }): InstrumentView => ({
+export const toInstrumentView = (i: Pick<IInstrument, 'assetType' | 'symbol' | 'exchange' | 'currency' | 'name' | 'dataSymbol' | 'isin' | 'multiplier'> & { _id: unknown; sector?: string; ibkrConid?: number }): InstrumentView => ({
     id: String(i._id),
     assetType: i.assetType,
     symbol: i.symbol,
@@ -87,14 +91,28 @@ export const toInstrumentView = (i: Pick<IInstrument, 'assetType' | 'symbol' | '
     dataSymbol: i.dataSymbol ?? null,
     isin: i.isin ?? null,
     multiplier: i.multiplier ?? 1,
+    sector: i.sector ?? null,
+    ibkrConid: i.ibkrConid ?? null,
 });
 
 type Money = { costBasis: number; marketValue: number | null; unrealizedPnl: number | null; realizedPnl: number | null; stopRisk: number | null };
 type MoneyBase = { [K in keyof Money]: number | null };
 
+export type BrokerFields = {
+    accountId: string;
+    conid: number;
+    marketPrice: number | null;
+    unrealizedPnl: number | null;
+    realizedPnl: number | null;
+    asOf: string;
+    source: 'ibkr' | 'mock';
+};
+
 export type PositionRow = {
     id: string;
     accountId: string;
+    accountName: string;
+    broker: BrokerFields | null;
     instrument: InstrumentView;
     source: 'manual' | 'ibkr';
     status: 'open' | 'closed';
@@ -118,12 +136,16 @@ export type PositionRow = {
     weight: number | null; // share of gross market value of priced open positions
 };
 
-export type CashRow = { currency: string; amount: number; amountBase: number | null; fx: FxRate };
+export type CashRow = { accountId: string; accountName: string; source: 'manual' | 'ibkr'; currency: string; amount: number; amountBase: number | null; fx: FxRate };
+
+export type AccountView = { id: string; name: string; type: 'manual' | 'ibkr'; externalId: string | null; isDefault: boolean; cashUpdatedAt: string | null };
 
 export type PortfolioView = {
     settings: TerminalSettingsView;
-    accountId: string;
+    accountId: string; // the default manual account
+    accounts: AccountView[];
     cash: CashRow[];
+    manualCash: { currency: string; amount: number }[];
     cashUpdatedAt: string | null;
     open: PositionRow[];
     closed: PositionRow[];
@@ -133,6 +155,7 @@ export type PortfolioView = {
     byInstrument: AllocationSlice[];
     exposure: Exposure;
     fxAsOf: string | null;
+    fx: Record<string, FxRate>;
     generatedAt: string;
 };
 
@@ -141,13 +164,26 @@ const num = (n?: number | null) => (typeof n === 'number' && Number.isFinite(n) 
 
 export async function loadPortfolio(userId: string, now = new Date()): Promise<PortfolioView> {
     const db = await connectToDatabase();
-    const [settings, account] = await Promise.all([getSettings(userId, db), getOrCreateDefaultAccount(userId, db)]);
-    const positions = await positionModel(db).find({ userId }).sort({ status: 1, createdAt: -1 }).lean();
+    const [settings, account, conn] = await Promise.all([getSettings(userId, db), getOrCreateDefaultAccount(userId, db), brokerConnectionModel(db).findOne({ userId }).lean()]);
+    // Manual accounts, plus IBKR accounts the user has linked. Unlinking hides an account's data without deleting it.
+    const linked = new Set(conn?.accountIds ?? []);
+    const accounts = (await portfolioAccountModel(db).find({ userId }).sort({ isDefault: -1, createdAt: 1 }).lean())
+        .filter((a) => a.type === 'manual' || (a.externalId && linked.has(a.externalId)));
+    const accountName = new Map(accounts.map((a) => [String(a._id), a.name]));
+    // Manual positions merged into a broker position are history, not holdings: left out so nothing counts twice.
+    const positions = await positionModel(db)
+        .find({ userId, accountId: { $in: accounts.map((a) => a._id) }, mergedIntoId: { $exists: false } })
+        .sort({ status: 1, createdAt: -1 })
+        .lean();
     const instruments = await instrumentModel(db).find({ userId, _id: { $in: positions.map((p) => p.instrumentId) } }).lean();
     const byId = new Map(instruments.map((i) => [String(i._id), toInstrumentView(i)]));
 
     const base = settings.baseCurrency;
-    const currencies = [...instruments.map((i) => i.currency), ...account.cash.map((c) => c.currency)];
+    const currencies = [
+        ...instruments.map((i) => i.currency),
+        ...accounts.flatMap((a) => a.cash.map((c) => c.currency)),
+        ...accounts.map((a) => (a.broker as { baseCurrency?: string } | undefined)?.baseCurrency).filter((c): c is string => !!c),
+    ];
     const openSymbols = positions
         .filter((p) => p.status === 'open')
         .map((p) => byId.get(String(p.instrumentId))?.dataSymbol)
@@ -163,10 +199,19 @@ export async function loadPortfolio(userId: string, now = new Date()): Promise<P
         const isOpen = p.status === 'open';
         const manual = num(p.manualPrice) !== null && p.manualPriceAt ? manualPricePoint(p.manualPrice!, p.manualPriceAt, now) : null;
         const feed = instrument.dataSymbol ? prices[instrument.dataSymbol.toUpperCase()] : undefined;
-        // A live feed price wins over a manual mark; a manual mark beats nothing.
+        const b = p.source === 'ibkr' && p.broker ? p.broker : null;
+        // IBKR's own mark for broker positions. It is the price at the last sync, so it is never called real-time.
+        const brokerPrice: PricePoint | null = b && num(b.marketPrice) !== null
+            ? { price: b.marketPrice!, changePercent: null, asOf: iso(b.asOf), source: 'ibkr', status: classifyPrice({ price: b.marketPrice, asOf: b.asOf, source: 'ibkr', now, feedDelayed: true }) }
+            : null;
+        const usable = (x?: PricePoint | null): x is PricePoint => !!x && x.status !== 'unavailable';
+        // Broker positions: IBKR's mark unless the app's feed has a newer price. Manual positions: a live feed price
+        // wins over a manual mark; a manual mark beats nothing.
         const price: PricePoint = !isOpen
-            ? { price: num(p.exitPrice), changePercent: null, asOf: iso(p.closedAt), source: 'manual', status: 'delayed' }
-            : feed && feed.status !== 'unavailable' ? feed : manual ?? feed ?? { price: null, changePercent: null, asOf: null, source: 'none', status: 'unavailable' };
+            ? { price: num(p.exitPrice), changePercent: null, asOf: iso(p.closedAt), source: p.source === 'ibkr' ? 'ibkr' : 'manual', status: 'delayed' }
+            : brokerPrice && usable(brokerPrice) && !(usable(feed) && feed.asOf && brokerPrice.asOf && feed.asOf > brokerPrice.asOf && feed.status === 'realtime')
+                ? brokerPrice
+                : usable(feed) ? feed : manual ?? brokerPrice ?? feed ?? { price: null, changePercent: null, asOf: null, source: 'none', status: 'unavailable' };
         const rate = fx[instrument.currency] ?? noFx;
         const stop = plannedStopRisk(p.quantity, p.avgCost, p.plannedStop, isOpen ? price.price : null, m);
 
@@ -181,6 +226,16 @@ export async function loadPortfolio(userId: string, now = new Date()): Promise<P
         return [{
             id: String(p._id),
             accountId: String(p.accountId),
+            accountName: accountName.get(String(p.accountId)) ?? '',
+            broker: b ? {
+                accountId: b.accountId,
+                conid: b.conid,
+                marketPrice: num(b.marketPrice),
+                unrealizedPnl: num(b.unrealizedPnl),
+                realizedPnl: num(b.realizedPnl),
+                asOf: iso(b.asOf)!,
+                source: b.source,
+            } : null,
             instrument,
             source: p.source,
             status: p.status,
@@ -215,10 +270,10 @@ export async function loadPortfolio(userId: string, now = new Date()): Promise<P
 
     const open = rows.filter((r) => r.status === 'open');
     const closed = rows.filter((r) => r.status === 'closed');
-    const cash: CashRow[] = account.cash.map((c) => {
+    const cash: CashRow[] = accounts.flatMap((a) => a.cash.map((c) => {
         const rate = fx[c.currency] ?? noFx;
-        return { currency: c.currency, amount: c.amount, amountBase: convert(c.amount, rate.rate), fx: rate };
-    });
+        return { accountId: String(a._id), accountName: a.name, source: a.type, currency: c.currency, amount: c.amount, amountBase: convert(c.amount, rate.rate), fx: rate };
+    }));
 
     const summary = summarizePortfolio(
         open.map((r) => ({
@@ -241,7 +296,9 @@ export async function loadPortfolio(userId: string, now = new Date()): Promise<P
     return {
         settings,
         accountId: String(account._id),
+        accounts: accounts.map((a) => ({ id: String(a._id), name: a.name, type: a.type, externalId: a.externalId ?? null, isDefault: !!a.isDefault, cashUpdatedAt: iso(a.cashUpdatedAt) })),
         cash,
+        manualCash: account.cash.map((c) => ({ currency: c.currency, amount: c.amount })),
         cashUpdatedAt: iso(account.cashUpdatedAt),
         open,
         closed,
@@ -251,6 +308,7 @@ export async function loadPortfolio(userId: string, now = new Date()): Promise<P
         byInstrument: allocation(valued.map((r) => ({ key: `${r.instrument.symbol} · ${r.instrument.exchange}`, value: r.base.marketValue! }))),
         exposure: exposure(valued.map((r) => r.base.marketValue!), summary.totalValueBase),
         fxAsOf: fxTimes[0] ?? null, // the oldest rate used
+        fx,
         generatedAt: now.toISOString(),
     };
 }

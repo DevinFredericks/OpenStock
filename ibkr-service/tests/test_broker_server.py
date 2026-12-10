@@ -1,0 +1,137 @@
+import asyncio
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from mwt_ibkr.broker import Broker, EventLog, backoff_delays
+from mwt_ibkr.config import BrokerSettings, ConfigError, ServiceConfig
+from mwt_ibkr.mock import MockIB
+from mwt_ibkr.server import State, build_app
+
+TOKEN = "t" * 40
+
+
+def test_backoff_doubles_and_caps():
+    d = backoff_delays()
+    assert [next(d) for _ in range(8)] == [1, 2, 4, 8, 16, 32, 60, 60]
+
+
+def test_config_refuses_short_token_and_public_bind():
+    with pytest.raises(ConfigError):
+        ServiceConfig.from_env({"IBKR_SERVICE_TOKEN": "short"})
+    with pytest.raises(ConfigError):
+        ServiceConfig.from_env({"IBKR_SERVICE_TOKEN": TOKEN, "IBKR_SERVICE_HOST": "0.0.0.0"})
+    with pytest.raises(ConfigError):
+        BrokerSettings(host="10.0.0.5").validate(allow_remote_tws=False)
+    assert ServiceConfig.from_env({"IBKR_SERVICE_TOKEN": TOKEN}).bind_host == "127.0.0.1"
+
+
+async def _connected_broker() -> Broker:
+    b = Broker(BrokerSettings(), EventLog(), MockIB)
+    b.start()
+    for _ in range(50):
+        if b.connected:
+            return b
+        await asyncio.sleep(0.02)
+    raise AssertionError("mock broker did not connect")
+
+
+async def test_snapshot_contents():
+    b = await _connected_broker()
+    s = await b.snapshot()
+    acct = s["accounts"][0]
+    assert s["environment"] == "paper" and s["readOnly"] is True
+    by_symbol = {p["contract"]["localSymbol"]: p for p in acct["positions"]}
+    assert by_symbol["AAPL"]["avgCost"] == 150.0 and by_symbol["AAPL"]["contract"]["industry"] == "Technology"
+    assert by_symbol["AAPL  270115C00250000"]["avgCost"] == 12.5
+    assert by_symbol["TSLA"]["quantity"] == -10
+    assert len(s["openOrders"]) == 11 and s["ordersComplete"] is True
+    assert s["orderSources"] == {"0": 10, "3": 1}  # TWS orders (client 0) and another API client are both visible
+    assert len(s["executions"]) == 2
+    await b.stop()
+
+
+async def test_snapshot_refuses_when_disconnected():
+    b = Broker(BrokerSettings(), EventLog(), MockIB)
+    with pytest.raises(RuntimeError):
+        await b.snapshot()
+
+
+async def test_reconnects_after_failure():
+    MockIB.fail_connect = True
+    b = Broker(BrokerSettings(), EventLog(), MockIB)
+    b.start()
+    await asyncio.sleep(0.05)
+    assert not b.connected and "refused" in (b.last_error or "")
+    MockIB.fail_connect = False
+    b._wake.set()
+    for _ in range(100):
+        if b.connected:
+            break
+        await asyncio.sleep(0.02)
+    assert b.connected
+    await b.stop()
+
+
+async def _client(mock_mode: bool = True) -> tuple[TestClient, State]:
+    cfg = ServiceConfig(token=TOKEN, mock=mock_mode)
+    state = State(cfg, await _connected_broker(), EventLog())
+    client = TestClient(TestServer(build_app(state, MockIB)))
+    await client.start_server()
+    return client, state
+
+
+async def test_auth_and_host_checks():
+    client, state = await _client()
+    H = {"Authorization": f"Bearer {TOKEN}"}
+    assert (await client.get("/health")).status == 401
+    assert (await client.get("/health", headers={"Authorization": "Bearer wrong"})).status == 401
+    assert (await client.get("/health", headers={**H, "Host": "evil.example"})).status == 403
+    r = await client.get("/health", headers=H)
+    body = await r.json()
+    assert r.status == 200 and body["readOnly"] is True and body["connected"] is True
+    assert TOKEN not in await r.text()
+    await client.close()
+    await state.broker.stop()
+
+
+async def test_failed_sync_keeps_previous_snapshot():
+    client, state = await _client()
+    H = {"Authorization": f"Bearer {TOKEN}"}
+    assert (await client.get("/snapshot", headers=H)).status == 404
+    ok = await (await client.post("/sync", headers=H)).json()
+    assert ok["ok"] is True
+    MockIB.fail_snapshot = True
+    r = await client.post("/sync", headers=H)
+    assert r.status == 503 and (await r.json())["ok"] is False
+    snap = await (await client.get("/snapshot", headers=H)).json()
+    assert snap["snapshotId"] == ok["snapshotId"] and len(snap["accounts"][0]["positions"]) == 7
+    health = await (await client.get("/health", headers=H)).json()
+    assert health["lastSyncOk"] is False and health["lastSnapshotId"] == ok["snapshotId"]
+    await client.close()
+    await state.broker.stop()
+
+
+async def test_config_validation_and_persistence():
+    client, state = await _client()
+    H = {"Authorization": f"Bearer {TOKEN}"}
+    assert (await client.put("/config", headers=H, json={"host": "203.0.113.9"})).status == 400
+    assert (await client.put("/config", headers=H, json={"sync_interval_minutes": 0})).status == 400
+    r = await client.put("/config", headers=H, json={"sync_interval_minutes": 10, "client_id": 21})
+    assert r.status == 200 and (await r.json())["sync_interval_minutes"] == 10
+    assert state.broker.settings.client_id == 21
+    await client.close()
+    await state.broker.stop()
+
+
+async def test_test_connection_reports_failure_without_breaking_live_connection():
+    client, state = await _client()
+    H = {"Authorization": f"Bearer {TOKEN}"}
+    MockIB.fail_connect = True
+    r = await (await client.post("/test-connection", headers=H, json={"port": 4002})).json()
+    assert r["ok"] is False and "refused" in r["error"]
+    MockIB.fail_connect = False
+    r = await (await client.post("/test-connection", headers=H, json={"port": 4002})).json()
+    assert r["ok"] is True and r["accounts"] == ["DU1234567"]
+    await client.close()
+    await state.broker.stop()

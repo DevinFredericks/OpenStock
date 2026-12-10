@@ -29,7 +29,8 @@ export function percent(fraction: number | null | undefined, opts: { signed?: bo
     return opts.signed && v > 0 ? `+${s}` : s;
 }
 
-export function quantity(value: number): string {
+export function quantity(value: number | null | undefined): string {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
     return value.toLocaleString('en-US', { maximumFractionDigits: 6 });
 }
 

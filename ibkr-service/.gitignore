@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.pytest_cache/
+# Local config and anything the service writes: may contain account ids or Flex data
+data/
+.env
+*.local.json

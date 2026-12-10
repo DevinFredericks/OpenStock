@@ -16,6 +16,27 @@ export interface IPortfolioAccount extends Document {
     cash: CashBalance[];
     cashUpdatedAt?: Date;
     isDefault: boolean;
+    // Reported by IBKR for type 'ibkr' accounts. Values are in baseCurrency; null/absent = not reported.
+    broker?: {
+        baseCurrency?: string;
+        environment?: 'paper' | 'live' | 'unknown';
+        source?: 'ibkr' | 'mock';
+        netLiquidation?: number;
+        totalCash?: number;
+        settledCash?: number;
+        buyingPower?: number;
+        availableFunds?: number;
+        excessLiquidity?: number;
+        grossPositionValue?: number;
+        unrealizedPnl?: number;
+        realizedPnl?: number;
+        initMarginReq?: number;
+        maintMarginReq?: number;
+        fxRatesToBase?: Record<string, number>;
+        asOf?: Date;
+        snapshotId?: string;
+        complete?: boolean;
+    };
     createdAt: Date;
     updatedAt: Date;
 }
@@ -35,11 +56,13 @@ const PortfolioAccountSchema = new Schema<IPortfolioAccount>(
         ],
         cashUpdatedAt: { type: Date },
         isDefault: { type: Boolean, default: false },
+        broker: { type: Schema.Types.Mixed },
     },
     { timestamps: true }
 );
 
 PortfolioAccountSchema.index({ userId: 1, name: 1 }, { unique: true });
+PortfolioAccountSchema.index({ userId: 1, type: 1, externalId: 1 });
 
 const compiled: Model<IPortfolioAccount> =
     (models?.PortfolioAccount as Model<IPortfolioAccount>) || model<IPortfolioAccount>('PortfolioAccount', PortfolioAccountSchema);

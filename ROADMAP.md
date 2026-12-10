@@ -88,15 +88,23 @@ branch `market-wizards-terminal`; `upstream` is the original OpenStock repo.
 - [x] Risk Management: planned risk to stops per position and in total
 - [x] Placeholder pages for Opportunities, AI Research, Daily Briefings, Investment Journal, saying which phase brings them
 
-### Phase 2: Broker data (read-only IBKR)
+### Phase 2: Broker data (read-only IBKR) (this branch)
 
-IBKR Client Portal Web API or Flex queries; accounts, positions, cash, executions and open orders, imported read-only into
-`PortfolioAccount`, `Position`, `Execution` and `BrokerOrder`. Trade-date FX for P&L.
+Done; see the Phase 2 change log below. Live brokerage connectivity is **not yet verified**: it needs TWS / IB Gateway
+with your login (steps in `ibkr-service/README.md`).
 
 ### Phase 3: AI research and briefings
 
 Provider interface with Gemini and Ollama; research records per instrument; scheduled daily briefing (Inngest);
 opportunity screening against plans.
+
+Requirements carried from Phase 2:
+- Feed models only `buildInvestmentContext(userId)` (`lib/terminal/context.server.ts`). It is server-side and structured,
+  with freshness, `gaps` and `caveats`. Never let a model fetch brokerage data itself.
+- Refuse to brief, or say so prominently, when `freshness.broker.dataStatus` is not `fresh` or `demoData` is true.
+- Keep recommendations separate from actual orders. The terminal stays read-only towards IBKR.
+- Store each briefing with the context `generatedAt` and model name, so later review (Phase 4) can see what it knew.
+- Start Phase 3 only after a successful paper-account run of Phase 2 (below).
 
 ### Phase 4: Journal, knowledge base, performance
 
@@ -147,3 +155,138 @@ Investment journal, searchable research memory, and tracking how past plans and 
 - New screens are English-only.
 - TradingView embed scripts log `Cannot read properties of null (reading 'querySelector')` when a stock page
   re-renders. This also happens with OpenStock's own star button on an unmodified page; it is upstream, not Phase 1.
+
+### Phase 2 (2026-12-10)
+
+**Architecture decisions**
+
+- **TWS API through a local Python service, not the Client Portal Web API.** The Web API needs a gateway with browser
+  re-login and sessions that expire. The socket API works with TWS or IB Gateway, which the user already runs.
+  ib_async 3.1 was checked for compatibility by inspecting the installed package and testing against it: it needs
+  Python 3.11+, and uv manages 3.13. The service is in `ibkr-service/`, independent of Next.js. It binds to localhost,
+  uses a bearer token and checks the Host header. Read-only is enforced three ways: `readonly=True`, order methods
+  disabled on the client (tested), and TWS *Read-Only API*.
+- **The service pulls, the app imports.** The service keeps the last good snapshot. After each successful sync it
+  calls `POST /api/ibkr/hook` with the token, and the app then pulls `/snapshot` itself, so the hook carries no data.
+  The app also has a manual *Sync now*.
+- **Orders from every source.** The service uses `reqAllOpenOrders` (TWS, mobile, web and other API clients) plus
+  `reqCompletedOrders(apiOnly=False)`. Each snapshot reports counts by client id. In the mock, orders from client 0 (TWS)
+  and client 3 are both verified visible.
+- **Failed sync ≠ empty portfolio.** The service raises, instead of returning a snapshot, if positions or every account
+  summary fail. The app validates every snapshot strictly (`lib/ibkr/snapshot.ts`). Positions close only when that
+  account's position list is marked complete. Orders are deactivated only when the order list is complete.
+- **Idempotent and order-safe.** Snapshots no newer than the last one applied are skipped. Positions are keyed by
+  `account:conid`, orders by `permId` (with a per-order `lastSnapshotAt` guard), executions by `execId` (the same id
+  in API and Flex, so the two merge), cash transactions by `transactionID`, and FX rates by date and pair.
+  Portfolio snapshots are kept one per account per hour.
+- **Instruments matched by conid first**, then by the Phase 1 identity (type + symbol + exchange + currency), whose conid
+  is then filled in. Quote symbols are derived for US and major international listings (e.g. IBIS → `.DE`). Options
+  use the OCC local symbol and the multiplier.
+- **User-owned fields are never written by sync.** These are planned stop, target, notes, plans and theses. Broker
+  positions are read-only in the UI; only planned levels and notes are editable (`saveBrokerPositionPlan`).
+- **Reconciliation is explicit.** Matches are proposed as exact, likely or weak, and the user links them. The
+  manual record is kept with `mergedIntoId`, excluded from totals, and can be unlinked. Planned levels and notes move
+  to the broker record only where it has none.
+- **Stop coverage** (`lib/ibkr/coverage.ts`) counts as protection only active, unconditional stop-type orders on the
+  closing side. Stops of brackets whose entry hasn't filled are excluded. Each OCA group counts once (the stop that
+  triggers first). Stops are allocated nearest-first and capped at the position size, and over-coverage is flagged.
+  Stop-limits get a warning that they may not fill. A trailing trigger is estimated if IBKR didn't report one.
+- **Capital.** Committed capital is pending purchases at their limit, or trigger or price if estimated, using the
+  remaining quantity, one per OCA group, excluding covers of shorts and conditional orders (shown separately).
+  Uncommitted cash = all cash − committed. Buying power is shown separately and never added.
+- **FX.** Base-currency P&L uses each FIFO lot at its trade-date FX (`fxRateToBase` from Flex), split into price and
+  currency effects. Where history doesn't reconstruct the current quantity, the reason is shown instead of a number.
+- **Performance** is between stored snapshots, net of deposits and withdrawals (Modified Dietz). It warns if Flex
+  cash flows haven't been imported.
+- **Linking.** An IBKR account can be linked to one app user (unique index), and only accounts the connected session
+  reports can be linked. Unlinking hides data without deleting it.
+
+**Delivered**
+
+- `ibkr-service/`:
+  - connection with backoff and 30 s health checks, scheduler (5 min default), and settings persisted with 0600
+    permissions;
+  - endpoints `/health`, `/snapshot`, `/sync`, `/config`, `/test-connection`, `/flex/import`, `/logs`;
+  - mock mode with labelled demo data and a demo Flex statement.
+- `lib/ibkr/`: snapshot validation, mapping, coverage, orders and committed capital, history (FIFO FX, flows,
+  original risk), sync planning, reconciliation, service client, import, sync, and the view loader.
+- Models: `BrokerConnection`, `BrokerOrder` (order history with a status trail and initial trigger), `Execution`,
+  `CashTransaction`, `FxRate`, `PortfolioSnapshot`, `SyncLog` (30-day TTL). Existing models gained optional fields
+  only: broker summary, broker fields and `mergedIntoId`, `sector`, and price source `ibkr`.
+- **Settings › Interactive Brokers:**
+  - status for the service, TWS, paper/live and the last sync;
+  - host, port and client ID, with test connection;
+  - automatic sync and interval;
+  - link and unlink accounts;
+  - Sync now and Flex import;
+  - app sync log and service log.
+- **Command Center:**
+  - net liquidation, IBKR cash (settled shown), buying power ("includes margin: not cash");
+  - capital committed to buy orders, uncommitted cash;
+  - risk to broker stops and unprotected exposure;
+  - pending orders;
+  - attention flags for missing or partial broker stops and upcoming earnings;
+  - connection status, last sync and stale flag.
+- **Portfolio:**
+  - IBKR or Manual badge per position, broker stop per position;
+  - reconciliation panel, working orders (with origin: TWS/mobile/web or API client);
+  - IBKR cash (read-only) separate from manual cash;
+  - performance net of deposits, cash flows (deposits, withdrawals, dividends, tax, interest, fees);
+  - recent executions.
+- **Risk:**
+  - broker vs planned stops, coverage (full, partial, none), and what was excluded and why;
+  - risk to stop, P&L at stop, unprotected quantity and value;
+  - risk to planned stops on the uncovered part, original trade risk;
+  - concentration, sector (IBKR industry, else Finnhub) and currency exposure;
+  - earnings within 14 days (Finnhub calendar, US listings);
+  - pending orders and the estimate caveat.
+- `lib/terminal/context.server.ts`: `buildInvestmentContext` for Phase 3. It covers positions, cash, orders,
+  watchlist, plans, daily SMAs, risk, freshness and gaps. It makes no recommendations.
+
+**Test results (2026-12-10)**
+
+- Vitest: 356 passed, 4 skipped (26 files). This includes 38 new brokerage-logic tests:
+  - stop coverage: OCA, conditional, bracket, partial fill, shorts, multipliers, trailing, stop-limit, over-coverage;
+  - committed capital;
+  - FIFO FX and flips;
+  - flows and Modified Dietz;
+  - sync planning: out-of-order, incomplete, duplicate;
+  - mapping, snapshot validation, reconciliation, original risk.
+- Python: 24 passed, covering:
+  - read-only lockdown on a real `ib_async.IB`;
+  - normalisation, Flex parsing and token redaction;
+  - reconnect after failure, and a failed sync keeping the previous snapshot;
+  - auth, the Host check and config validation.
+- `tsc --noEmit` is clean. ESLint is clean on all changed files; the 5 errors left are in untouched upstream files.
+- Chrome (headless, against the **mock** service), 51/51:
+  - Link, sync and reconcile, with no duplicate and planned levels carried over.
+  - Broker fields are read-only.
+  - Coverage numbers checked by hand, e.g. AAPL OCA → partial 60/100, risk $5,400, P&L at stop −$600.
+  - Committed capital is $9,350.
+  - Flex import is idempotent (2 new + 1 merged, then 0).
+  - Hook auth returns 401 without the token.
+  - A failed sync keeps the data and is flagged.
+  - Stale flag, service offline with the app still usable, user isolation (a second user cannot see or link the
+    account), and no console errors.
+- Phase 1 Chrome regression: 47/47. Test users removed afterwards.
+- **Not tested: a real TWS / IB Gateway connection, paper or live.** Every brokerage response so far is mocked.
+
+**Known limitations (Phase 2)**
+
+- Live connectivity is unverified until run against a paper account. Expect field-level surprises there, e.g. accounts
+  where `reqPositions` and `portfolio` disagree. These are reported as sync warnings.
+- The API gives only today's executions. Older history, deposits and trade-date FX need Flex, up to 365 days per
+  query.
+- Closed IBKR positions show no exit price. Their realized P&L comes from executions (FIFO realized, from Flex).
+- Performance needs two hourly snapshots. Without a Flex import it can't tell deposits from gains, and says so.
+- Original trade risk needs fills back to the start of the holding period and a stop seen by a sync after entry.
+  Otherwise it shows "Not enough history".
+- Earnings dates cover US listings only (Finnhub free calendar). Sector falls back to Finnhub for US stocks; others are
+  "Unclassified".
+- Prices for IBKR positions are IBKR's mark at the last sync, always labelled Delayed, unless the app's own feed is
+  newer and real-time.
+- The app converts IBKR cash at Yahoo FX, so its cash total can differ slightly from IBKR's own `TotalCashValue`. Both
+  are shown.
+- One service serves one IBKR login. The first app user to link an account owns it.
+- In development, after adding schema fields, restart `npm run dev`. Hot reload keeps the old Mongoose model, which
+  silently drops new fields.

@@ -6,6 +6,8 @@ import { useState } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import PositionDialog from '@/components/terminal/PositionDialog';
+import BrokerPlanDialog from '@/components/terminal/BrokerPlanDialog';
+import type { Coverage } from '@/lib/ibkr/coverage';
 import DataStatusLabel from '@/components/terminal/DataStatus';
 import { deletePosition } from '@/lib/actions/terminal.actions';
 import { ATTENTION_LABELS } from '@/lib/terminal/calc';
@@ -37,6 +39,7 @@ const Instrument = ({ row }: { row: PositionRow }) => {
                 <span className="mono font-semibold text-foreground">{i.symbol}</span>
                 <span className="pill h-5 px-1.5 text-[10.5px]">{i.exchange}</span>
                 <span className="text-[11px] text-faint">{ASSET_TYPE_LABELS[i.assetType]}</span>
+                {row.source === 'ibkr' ? <span className="tm-actual" title={`Reported by Interactive Brokers, account ${row.broker?.accountId ?? ''}`}>IBKR</span> : <span className="pill h-5 px-1.5 text-[10.5px]" title="Entered by hand">Manual</span>}
             </span>
             {i.name && <span className="block max-w-56 truncate text-[12px] text-faint" title={i.name}>{i.name}</span>}
         </span>
@@ -44,7 +47,9 @@ const Instrument = ({ row }: { row: PositionRow }) => {
     return i.dataSymbol ? <Link href={`/stocks/${i.dataSymbol}`} className="hover:text-brand-ink">{inner}</Link> : inner;
 };
 
-export default function PositionsTable({ rows, base, closed = false }: { rows: PositionRow[]; base: string; closed?: boolean }) {
+const COVERAGE_LABEL = { full: 'Fully protected', partial: 'Partly protected', none: 'No broker stop' } as const;
+
+export default function PositionsTable({ rows, base, closed = false, coverage }: { rows: PositionRow[]; base: string; closed?: boolean; coverage?: Record<string, Coverage> }) {
     if (rows.length === 0) return null;
     return (
         <div className="overflow-x-auto rounded-[14px]">
@@ -64,7 +69,7 @@ export default function PositionsTable({ rows, base, closed = false }: { rows: P
                                 <th className="is-num">Price</th>
                                 <th className="is-num">Market value ({base})</th>
                                 <th className="is-num">Unrealized P&amp;L</th>
-                                <th className="is-num"><span className="tm-planned">Planned</span> stop / target</th>
+                                <th className="is-num"><span className="tm-planned">Planned</span> stop / target{coverage && <> · <span className="tm-actual">Broker</span> stop</>}</th>
                             </>
                         )}
                         <th><span className="sr-only">Actions</span></th>
@@ -116,6 +121,14 @@ export default function PositionsTable({ rows, base, closed = false }: { rows: P
                                         <td className="is-num">
                                             {price(r.plannedStop)} / {price(r.plannedTarget)}
                                             {r.local.stopRisk !== null && <span className="block text-[11px] text-faint">Risk {money(r.local.stopRisk, cur)}</span>}
+                                            {coverage?.[r.id] && (() => {
+                                                const c = coverage[r.id];
+                                                return (
+                                                    <span className={cn('block text-[11px]', c.status === 'full' ? 'text-up' : 'text-warn')}>
+                                                        {c.stops.length ? `Stop ${c.stops.map((x) => price(x.trigger)).join(', ')} · ` : ''}{COVERAGE_LABEL[c.status]}{c.status === 'partial' ? ` (${quantity(c.coveredQty)}/${quantity(c.positionQty)})` : ''}
+                                                    </span>
+                                                );
+                                            })()}
                                         </td>
                                     </>
                                 )}
@@ -126,7 +139,9 @@ export default function PositionsTable({ rows, base, closed = false }: { rows: P
                                                 <PositionDialog row={r}><button type="button" className="icon-btn" title="Edit" aria-label={`Edit ${r.instrument.symbol}`}><Pencil /></button></PositionDialog>
                                                 <DeleteButton row={r} />
                                             </>
-                                        ) : <span className="tm-actual">Broker</span>}
+                                        ) : (
+                                            <BrokerPlanDialog row={r}><button type="button" className="icon-btn" title="Planned levels and notes" aria-label={`Edit plan for ${r.instrument.symbol}`}><Pencil /></button></BrokerPlanDialog>
+                                        )}
                                     </div>
                                 </td>
                             </tr>
