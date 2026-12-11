@@ -90,8 +90,8 @@ branch `market-wizards-terminal`; `upstream` is the original OpenStock repo.
 
 ### Phase 2: Broker data (read-only IBKR) (this branch)
 
-Done; see the Phase 2 change log below. Live brokerage connectivity is **not yet verified**: it needs TWS / IB Gateway
-with your login (steps in `ibkr-service/README.md`).
+Done; see the Phase 2 change log below. Partly verified on a paper account via IB Gateway on 2026-12-11: connection,
+linking, sync and the account balances. Orders, positions and stop coverage still need a run with paper trades.
 
 ### Phase 3: AI research and briefings
 
@@ -269,12 +269,21 @@ Investment journal, searchable research memory, and tracking how past plans and 
   - Stale flag, service offline with the app still usable, user isolation (a second user cannot see or link the
     account), and no console errors.
 - Phase 1 Chrome regression: 47/47. Test users removed afterwards.
-- **Not tested: a real TWS / IB Gateway connection, paper or live.** Every brokerage response so far is mocked.
+- **Paper account via IB Gateway (2026-12-11), partly verified.**
+  - Verified: connection (read-only, port 4002), linking, sync and the hook. NLV, cash, buying power and uncommitted
+    cash all match IBKR.
+  - Two bugs found and fixed:
+    - Re-subscribing to account updates timed out on the live Gateway, so every sync failed safely.
+    - A new paper account sends only `TotalCashValue`, so its cash would have read $0.
+  - Not yet verified live: positions, orders, stop coverage, executions and Flex, because the account was empty.
+  - Not tested on a live (real-money) account.
 
 **Known limitations (Phase 2)**
 
-- Live connectivity is unverified until run against a paper account. Expect field-level surprises there, e.g. accounts
-  where `reqPositions` and `portfolio` disagree. These are reported as sync warnings.
+- Positions and orders are unverified on live data until paper trades are synced. Expect field-level surprises, e.g.
+  accounts where `reqPositions` and `portfolio` disagree. These are reported as sync warnings.
+- When IBKR sends no per-currency cash balances, cash shows as IBKR's total in the base currency, with a sync warning.
+  Currency exposure for that cash then shows as base currency only.
 - The API gives only today's executions. Older history, deposits and trade-date FX need Flex, up to 365 days per
   query.
 - Closed IBKR positions show no exit price. Their realized P&L comes from executions (FIFO realized, from Flex).
