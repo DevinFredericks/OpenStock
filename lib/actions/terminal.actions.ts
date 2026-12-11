@@ -1,9 +1,10 @@
 'use server';
 
+export type { ActionResult } from '@/lib/actions/validate';
+
 // Writes for the terminal: positions, cash, plans and settings. Server actions are public endpoints, so every
 // input is re-validated here and every query is scoped to the session's userId (requireUserId re-checks the DB).
 
-import { Types } from 'mongoose';
 import { revalidatePath } from 'next/cache';
 import { connectToDatabase } from '@/database/mongoose';
 import { requireUserId } from '@/lib/better-auth/auth';
@@ -11,62 +12,12 @@ import { instrumentModel } from '@/database/models/instrument.model';
 import { positionModel } from '@/database/models/position.model';
 import { portfolioAccountModel } from '@/database/models/portfolio-account.model';
 import { investmentPlanModel } from '@/database/models/investment-plan.model';
+import { strategyProfileModel } from '@/database/models/strategy-profile.model';
 import { terminalSettingsModel } from '@/database/models/terminal-settings.model';
 import { getOrCreateDefaultAccount } from '@/lib/terminal/portfolio.server';
 import { normalizeColumns } from '@/lib/terminal/watchlist-columns';
-import { ASSET_TYPES, CURRENCY_PATTERN, PLAN_STATUSES, TIMEFRAMES, type AssetType, type PlanStatus, type Timeframe } from '@/lib/terminal/types';
-
-export type ActionResult = { ok: true; id?: string } | { ok: false; error: string };
-
-class InputError extends Error {}
-
-// ---- Input parsing (throws InputError with a message fit for the form) ----
-
-const text = (v: unknown, field: string, max: number, required = false): string | undefined => {
-    const s = typeof v === 'string' ? v.trim() : '';
-    if (!s) {
-        if (required) throw new InputError(`${field} is required`);
-        return undefined;
-    }
-    if (s.length > max) throw new InputError(`${field} is too long`);
-    return s;
-};
-
-const number = (v: unknown, field: string, opts: { required?: boolean; min?: number; allowNegative?: boolean; nonZero?: boolean } = {}): number | undefined => {
-    if (v === null || v === undefined || v === '') {
-        if (opts.required) throw new InputError(`${field} is required`);
-        return undefined;
-    }
-    const n = typeof v === 'number' ? v : Number(String(v).replace(/,/g, ''));
-    if (!Number.isFinite(n)) throw new InputError(`${field} must be a number`);
-    if (!opts.allowNegative && n < (opts.min ?? 0)) throw new InputError(`${field} must be ${opts.min ?? 0} or more`);
-    if (opts.nonZero && n === 0) throw new InputError(`${field} cannot be zero`);
-    return n;
-};
-
-const date = (v: unknown, field: string): Date | undefined => {
-    if (v === null || v === undefined || v === '') return undefined;
-    const d = new Date(String(v));
-    if (Number.isNaN(d.getTime())) throw new InputError(`${field} is not a valid date`);
-    return d;
-};
-
-const oneOf = <T extends string>(v: unknown, allowed: readonly T[], field: string, fallback?: T): T => {
-    if ((v === undefined || v === '') && fallback) return fallback;
-    if (typeof v === 'string' && (allowed as readonly string[]).includes(v)) return v as T;
-    throw new InputError(`${field} is not valid`);
-};
-
-const currency = (v: unknown, field = 'Currency'): string => {
-    const c = String(v ?? '').trim().toUpperCase();
-    if (!CURRENCY_PATTERN.test(c)) throw new InputError(`${field} must be a 3-letter code like USD`);
-    return c;
-};
-
-const objectId = (v: unknown, field: string): Types.ObjectId => {
-    if (typeof v !== 'string' || !Types.ObjectId.isValid(v)) throw new InputError(`${field} is not valid`);
-    return new Types.ObjectId(v);
-};
+import { InputError, currency, date, number, objectId, oneOf, run, text, type ActionResult } from '@/lib/actions/validate';
+import { ASSET_TYPES, PLAN_STATUSES, TIMEFRAMES, type AssetType, type PlanStatus, type Timeframe } from '@/lib/terminal/types';
 
 const SYMBOL = /^[A-Z0-9][A-Z0-9.&:\-/ ]{0,39}$/;
 
@@ -115,19 +66,6 @@ async function upsertInstrument(userId: string, input: InstrumentInput) {
         { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}), $setOnInsert: { userId, assetType: i.assetType, symbol: i.symbol, exchange: i.exchange, currency: i.currency } },
         { upsert: true, new: true, runValidators: true },
     );
-}
-
-async function run(fn: () => Promise<ActionResult>): Promise<ActionResult> {
-    try {
-        return await fn();
-    } catch (e) {
-        if (e instanceof InputError) return { ok: false, error: e.message };
-        if ((e as { code?: number })?.code === 11000) return { ok: false, error: 'That already exists' };
-        if ((e as Error)?.name === 'ValidationError') return { ok: false, error: (e as Error).message };
-        if ((e as Error)?.message === 'Unauthorized') return { ok: false, error: 'Please sign in again' };
-        console.error('Terminal action failed', e);
-        return { ok: false, error: 'Something went wrong. Nothing was saved.' };
-    }
 }
 
 const refreshTerminal = () => {
@@ -247,6 +185,7 @@ export type PlanInput = {
     timeframe?: string;
     thesis?: string;
     markAnalyzed?: boolean;
+    strategyProfileId?: string | null; // only changed when this key is sent
 };
 
 export async function savePlan(input: PlanInput): Promise<ActionResult> {
@@ -273,6 +212,13 @@ export async function savePlan(input: PlanInput): Promise<ActionResult> {
         }
         if (!instrument.dataSymbol) unset.dataSymbol = 1;
         if (input.markAnalyzed) set.lastAnalysisAt = new Date();
+        if ('strategyProfileId' in input) {
+            if (input.strategyProfileId) {
+                const pid = objectId(input.strategyProfileId, 'Strategy profile');
+                if (!(await strategyProfileModel(db).exists({ _id: pid, userId }))) throw new InputError('Strategy profile not found');
+                set.strategyProfileId = String(pid);
+            } else unset.strategyProfileId = 1;
+        }
         const plan = await investmentPlanModel(db).findOneAndUpdate(
             { userId, instrumentId: instrument._id },
             { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}), $setOnInsert: { userId, instrumentId: instrument._id } },

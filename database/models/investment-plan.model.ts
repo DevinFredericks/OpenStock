@@ -15,6 +15,7 @@ export interface IInvestmentPlan extends Document {
     target?: number;
     timeframe?: Timeframe;
     thesis?: string;
+    strategyProfileId?: string; // Phase 3: the strategy profile this plan follows
     lastAnalysisAt?: Date;
     createdAt: Date;
     updatedAt: Date;
@@ -32,6 +33,7 @@ const InvestmentPlanSchema = new Schema<IInvestmentPlan>(
         target: { type: Number, min: 0 },
         timeframe: { type: String, enum: [...TIMEFRAMES] },
         thesis: { type: String, trim: true, maxlength: 5000 },
+        strategyProfileId: { type: String },
         lastAnalysisAt: { type: Date },
     },
     { timestamps: true }
