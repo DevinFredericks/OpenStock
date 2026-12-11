@@ -3,6 +3,9 @@ import { AlertTriangle, ArrowRight, Newspaper, Plus, Target } from 'lucide-react
 import { requireUserIdForRead } from '@/lib/better-auth/auth';
 import { getLatestBriefing, loadOpportunities, loadPortfolio } from '@/lib/terminal/portfolio.server';
 import { loadBrokerView } from '@/lib/ibkr/view.server';
+import { loadDeployment } from '@/lib/deploy/mandate.server';
+import { getRun } from '@/lib/analysis/run.server';
+import { SCREEN_LABELS, type ScreenId } from '@/lib/analysis/screens';
 import BrokerStatusBar from '@/components/terminal/BrokerStatusBar';
 import OrdersTable from '@/components/terminal/OrdersTable';
 import Panel from '@/components/Panel';
@@ -21,11 +24,15 @@ export const dynamic = 'force-dynamic';
 export default async function CommandCenter() {
     const userId = await requireUserIdForRead();
     const view = await loadPortfolio(userId);
-    const [opportunities, briefing, broker] = await Promise.all([
+    const [opportunities, briefing, broker, latestRun] = await Promise.all([
         loadOpportunities(userId, view.settings.nearEntryPercent / 100),
         getLatestBriefing(userId),
         loadBrokerView(userId, view),
+        getRun(userId),
     ]);
+    const deployment = await loadDeployment(userId, new Date(), { portfolio: view, broker });
+    const mandates = deployment.mandates.filter((m) => m.status === 'active');
+    const highlights = (latestRun?.results ?? []).filter((r) => r.screens?.rankable && r.screens.hits.length).slice(0, 6);
     const t = broker.totals;
     const hasBroker = broker.status.linkedAccounts.length > 0;
     const stale = broker.status.dataStatus === 'stale';
@@ -141,9 +148,48 @@ export default async function CommandCenter() {
                             </div>
                         )}
                     </Panel>
+
+                    <Panel
+                        title="Screener highlights"
+                        sub={latestRun ? <>Ranked instruments with signals from the run of <LocalTime iso={latestRun.startedAt} />. Scores are heuristics, not probabilities.</> : 'No analysis run yet.'}
+                        action={<Link href="/opportunities" className="btn btn-ghost">Screener <ArrowRight /></Link>}
+                    >
+                        {highlights.length ? (
+                            <ul className="divide-y divide-border" data-testid="cc-highlights">
+                                {highlights.map((r) => (
+                                    <li key={r.key} className="flex items-center gap-3 p-3 text-[13px]">
+                                        <span className="num w-8 text-end font-semibold text-foreground">{r.screens!.score}</span>
+                                        <span className="mono w-20 truncate font-semibold text-foreground">{r.symbol}</span>
+                                        <span className="flex min-w-0 flex-1 flex-wrap gap-1">{r.screens!.hits.slice(0, 3).map((h) => <span key={h.id} className="pill h-6 px-2 text-[11px]" title={h.detail}>{SCREEN_LABELS[h.id as ScreenId]}</span>)}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : <p className="p-4 text-[13px] text-faint">{latestRun ? 'No ranked instrument triggered a screener.' : <>Run the analysis from <Link href="/opportunities" className="underline">Opportunities</Link>.</>}</p>}
+                    </Panel>
                 </div>
 
                 <div className="flex min-w-0 flex-col gap-3">
+                    <Panel title="Capital deployment" sub="Active mandates: what can still be deployed from real cash" action={<Link href="/deployment" className="btn btn-ghost">Manage <ArrowRight /></Link>}>
+                        {mandates.length ? (
+                            <ul className="divide-y divide-border" data-testid="cc-mandates">
+                                {mandates.map((m) => (
+                                    <li key={m.id} className="p-3 text-[13px]">
+                                        <div className="flex items-baseline justify-between gap-2">
+                                            <span className="truncate font-semibold text-foreground">{m.name}{m.environment === 'paper' && <span className="ml-1 text-[11px] text-warn">PAPER</span>}</span>
+                                            <span className="num text-faint">{percent(m.result.progress)} deployed</span>
+                                        </div>
+                                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-hover"><div className="h-full rounded-full bg-brand" style={{ width: `${Math.max(0, Math.min(100, m.result.progress * 100))}%` }} /></div>
+                                        <div className="mt-1.5 grid grid-cols-3 gap-2 text-[12px]">
+                                            <span><span className="block text-faint">Remaining</span><span className="num text-foreground">{money(m.result.remainingBase, m.config.baseCurrency, { compact: true })}</span></span>
+                                            <span><span className="block text-faint">Fundable now</span><span className="num text-foreground">{money(m.fundableNowBase, m.config.baseCurrency, { compact: true })}</span></span>
+                                            <span><span className="block text-faint">Committed</span><span className="num text-foreground">{money(m.result.committedBase, m.config.baseCurrency, { compact: true })}</span></span>
+                                        </div>
+                                        {m.result.violations.length > 0 && <p className="mt-1 text-[12px] text-warn"><AlertTriangle className="me-1 inline size-3.5" />{m.result.violations[0]}{m.result.violations.length > 1 ? ` (+${m.result.violations.length - 1} more)` : ''}</p>}
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : <p className="p-4 text-[13px] text-faint">No active mandates. <Link href="/deployment" className="underline">Create one</Link> to track a budget, its limits and its pace.</p>}
+                    </Panel>
                     <Panel title="Exposure" sub="Priced positions, as a share of portfolio value">
                         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 p-4 text-[13px]">
                             <div><dt className="kicker">Long</dt><dd className="num mt-0.5 font-semibold text-foreground">{money(e.long, base, { compact: true })}</dd></div>
@@ -154,7 +200,7 @@ export default async function CommandCenter() {
                         </dl>
                     </Panel>
                     <Panel title="Allocation" sub="By instrument"><AllocationBars slices={view.byInstrument} base={base} limit={6} /></Panel>
-                    <Panel title="Latest briefing" sub={briefing ? <><LocalTime iso={briefing.generatedAt} />{briefing.provider && <> · {briefing.provider}{briefing.model && ` (${briefing.model})`}</>}</> : 'Daily briefings arrive in Phase 3'}>
+                    <Panel title="Latest briefing" sub={briefing ? <><LocalTime iso={briefing.generatedAt} />{briefing.provider && <> · {briefing.provider}{briefing.model && ` (${briefing.model})`}</>}</> : 'AI briefings arrive in Phase 4'}>
                         {briefing ? (
                             <div className="p-4">
                                 <h3 className="font-semibold text-foreground">{briefing.title}</h3>
@@ -165,7 +211,7 @@ export default async function CommandCenter() {
                             <div className="empty-state py-8">
                                 <span className="empty-icon"><Newspaper className="size-5" /></span>
                                 <h3>No briefing yet</h3>
-                                <p className="max-w-xs text-[13px]">Nothing is generated in Phase 1, so nothing is shown.</p>
+                                <p className="max-w-xs text-[13px]">No AI briefings are generated before Phase 4, so nothing is shown.</p>
                             </div>
                         )}
                     </Panel>

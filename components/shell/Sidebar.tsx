@@ -4,7 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { BookOpen, Briefcase, Code2, Gauge, Info, LayoutDashboard, LifeBuoy, LogOut, Newspaper, NotebookPen, Search, Settings, ShieldAlert, Sparkles, Star, Target } from "lucide-react";
+import { BookOpen, Briefcase, Code2, Compass, Gauge, Info, LayoutDashboard, LifeBuoy, LogOut, Newspaper, NotebookPen, Search, Settings, ShieldAlert, Sparkles, Star, Target, Wallet } from "lucide-react";
 import { openSearch } from "@/components/SearchCommand";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { signOut } from "@/lib/actions/auth.actions";
@@ -21,6 +21,8 @@ const NAV = [
     { href: '/portfolio', label: 'Portfolio', icon: Briefcase },
     { href: '/watchlist', label: 'Watchlists', icon: Star },
     { href: '/opportunities', label: 'Opportunities', icon: Target },
+    { href: '/deployment', label: 'Capital Deployment', icon: Wallet },
+    { href: '/strategies', label: 'Strategies', icon: Compass },
     { href: '/dashboard', label: 'Market Overview', icon: LayoutDashboard },
     { href: '/research', label: 'AI Research', icon: Sparkles },
     { href: '/briefings', label: 'Daily Briefings', icon: Newspaper },
