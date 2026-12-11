@@ -311,5 +311,6 @@ Investment journal, searchable research memory, and tracking how past plans and 
 - The app converts IBKR cash at Yahoo FX, so its cash total can differ slightly from IBKR's own `TotalCashValue`. Both
   are shown.
 - One service serves one IBKR login. The first app user to link an account owns it.
-- In development, after adding schema fields, restart `npm run dev`. Hot reload keeps the old Mongoose model, which
-  silently drops new fields.
+- In development, restart `npm run dev` after changing schema fields or the sync import (`lib/ibkr/*.server.ts`).
+  Hot reload keeps the old Mongoose model, which silently drops new fields. It also kept running the old import code
+  for the service hook: seen live, where a fix showed no effect until a restart.
