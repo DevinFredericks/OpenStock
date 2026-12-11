@@ -94,3 +94,18 @@ def test_total_cash_not_used_when_rows_exist_or_total_missing():
     assert n.cash_from_total(s) is False and s["cash"] == rows
     empty = n.account_summary([AccountValue("DU1", "NetLiquidation", "1000", "USD", "")], "DU1")
     assert n.cash_from_total(empty) is False and empty["cash"] == []
+
+
+def test_completed_order_quantity_from_filled_quantity():
+    # Seen live: a completed order has totalQuantity 0, no order status fill, and filledQuantity 100
+    from ib_async import Order, OrderStatus, Stock, Trade
+    filled = Trade(contract=Stock("ACME", "SMART", "USD"),
+                   order=Order(permId=1, action="BUY", orderType="LMT", totalQuantity=0, filledQuantity=100, lmtPrice=101.25),
+                   orderStatus=OrderStatus(status="Filled"))
+    o = n.order_json(filled)
+    assert o["totalQuantity"] == 100 and o["filled"] == 100 and o["remaining"] == 0 and o["active"] is False
+    cancelled = Trade(contract=Stock("ACME", "SMART", "USD"),
+                      order=Order(permId=2, action="BUY", orderType="LMT", totalQuantity=0, lmtPrice=99),
+                      orderStatus=OrderStatus(status="Cancelled"))
+    c = n.order_json(cancelled)
+    assert c["totalQuantity"] is None and c["filled"] is None  # unknown, not zero

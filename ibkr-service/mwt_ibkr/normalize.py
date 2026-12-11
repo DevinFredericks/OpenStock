@@ -168,6 +168,12 @@ def order_json(trade: Any) -> dict[str, Any]:
     filled = num(getattr(status, "filled", None))
     total = num(getattr(order, "totalQuantity", None))
     remaining = num(getattr(status, "remaining", None))
+    # Completed orders (reqCompletedOrders, seen live) carry no order status: totalQuantity is 0 and the amount
+    # filled is in order.filledQuantity. A zero total there means "not reported", not a zero-share order.
+    if filled is None:
+        filled = num(getattr(order, "filledQuantity", None))
+    if total == 0 and text(getattr(status, "status", None)) not in ACTIVE_STATUSES:
+        total = filled if text(getattr(status, "status", None)) == "Filled" and filled else None
     if remaining is None and total is not None and filled is not None:
         remaining = max(total - filled, 0.0)
     return {
