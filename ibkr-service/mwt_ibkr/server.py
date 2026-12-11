@@ -9,6 +9,7 @@ Endpoints (all read-only toward IBKR):
   POST /test-connection   try the given settings without changing the running connection
   POST /flex/import       download and parse the configured Flex Query
   GET  /logs              recent events
+  GET  /history?conid=N&years=2   daily TRADES bars for one contract (historical data only; paced, 429 when busy)
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from typing import Any, Callable
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from .broker import Broker, EventLog, now_iso
+from .broker import Broker, EventLog, HistoryPacer, now_iso
 from .config import LOCAL_HOSTS, BrokerSettings, ConfigError, ServiceConfig, save_broker_settings
 from .flex import FlexError, import_flex, parse_statement
 
@@ -42,6 +43,7 @@ class State:
         self.next_sync_at: str | None = None
         self.sync_lock = asyncio.Lock()
         self.started_at = now_iso()
+        self.history_pacer = HistoryPacer()
 
 
 async def take_snapshot(state: State) -> dict[str, Any]:
@@ -182,11 +184,33 @@ def build_app(state: State, ib_factory: Callable[[], Any] | None = None) -> web.
     async def logs(_r: web.Request) -> web.Response:
         return web.json_response(state.events.list())
 
+    async def history(r: web.Request) -> web.Response:
+        try:
+            conid = int(r.query.get("conid", ""))
+            years = int(r.query.get("years", "2"))
+        except ValueError:
+            return web.json_response({"error": "conid and years must be integers"}, status=400)
+        if conid <= 0 or not 1 <= years <= 10:
+            return web.json_response({"error": "conid must be positive and years 1-10"}, status=400)
+        wait = state.history_pacer.check()
+        if wait > 0:
+            return web.json_response({"error": "IBKR historical-data pacing: try again later", "retryAfter": round(wait, 1)},
+                                     status=429, headers={"Retry-After": str(max(1, int(wait + 0.999)))})
+        state.history_pacer.take()
+        try:
+            data = await state.broker.history(conid, years)
+        except LookupError as e:
+            return web.json_response({"error": str(e)}, status=404)
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"error": f"history request failed: {Broker._describe(e)}"}, status=503)
+        data["source"] = "mock" if state.cfg.mock else "ibkr"
+        return web.json_response(data)
+
     app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
     app.add_routes([
         web.get("/health", health), web.get("/snapshot", snapshot), web.post("/sync", sync),
         web.get("/config", get_config), web.put("/config", put_config), web.post("/test-connection", test_connection),
-        web.post("/flex/import", flex), web.get("/logs", logs),
+        web.post("/flex/import", flex), web.get("/logs", logs), web.get("/history", history),
     ])
 
     if state.cfg.mock:

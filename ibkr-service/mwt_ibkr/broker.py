@@ -172,6 +172,42 @@ class Broker:
                 self._details_cache[conid] = None
         return self._details_cache[conid]
 
+    async def history(self, conid: int, years: int = 2) -> dict[str, Any]:
+        """Daily TRADES bars for one contract (split-adjusted, dividends not adjusted), regular hours only.
+        Read-only: a historical-data request. Pacing is enforced by the caller (HistoryPacer)."""
+        if not self.connected:
+            raise RuntimeError(self.last_error or "not connected to TWS / IB Gateway")
+        from ib_async import Contract
+
+        details = await asyncio.wait_for(self.ib.reqContractDetailsAsync(Contract(conId=conid)), timeout=15)
+        if not details:
+            raise LookupError(f"IBKR knows no contract {conid}")
+        d = details[0]
+        contract = d.contract
+        bars = await asyncio.wait_for(
+            self.ib.reqHistoricalDataAsync(contract, endDateTime="", durationStr=f"{max(1, min(years, 10))} Y", barSizeSetting="1 day",
+                                           whatToShow="TRADES", useRTH=True, formatDate=1),
+            timeout=60,
+        )
+        out = []
+        for b in bars or []:
+            o, h, l, c = (n.num(getattr(b, k, None)) for k in ("open", "high", "low", "close"))
+            if None in (o, h, l, c) or min(o, h, l, c) <= 0:  # type: ignore[type-var]
+                continue
+            v = n.num(getattr(b, "volume", None))
+            out.append({"d": str(b.date)[:10], "o": o, "h": h, "l": l, "c": c, "v": v if v is not None and v >= 0 else None})
+        return {
+            "conid": conid,
+            "symbol": getattr(contract, "symbol", None),
+            "localSymbol": getattr(contract, "localSymbol", None),
+            "secType": getattr(contract, "secType", None),
+            "currency": getattr(contract, "currency", None),
+            "primaryExchange": getattr(contract, "primaryExchange", None) or getattr(contract, "exchange", None),
+            "timeZoneId": getattr(d, "timeZoneId", None) or None,
+            "whatToShow": "TRADES",
+            "bars": out,
+        }
+
     async def snapshot(self) -> dict[str, Any]:
         """Everything the app needs, from several requests cross-checked against each other.
         Raises if not connected: a failed snapshot must never look like an empty account."""
@@ -287,3 +323,27 @@ def _count_by(rows: list[dict[str, Any]], key: str) -> dict[str, int]:
 
 def _has_net_liquidation(values: list[Any]) -> bool:
     return any(getattr(v, "tag", None) == "NetLiquidation" and getattr(v, "value", None) not in (None, "") for v in values)
+
+
+class HistoryPacer:
+    """IBKR allows about 60 historical-data requests per 10 minutes. Stay under it: at most `max_in_window` in the
+    window and `min_interval` seconds apart. `check()` returns seconds to wait (0 = go) without blocking, so the
+    HTTP layer can answer 429 with Retry-After instead of holding a request open."""
+
+    def __init__(self, max_in_window: int = 50, window: float = 600.0, min_interval: float = 2.0, clock: Callable[[], float] = time.monotonic) -> None:
+        self.max_in_window, self.window, self.min_interval, self.clock = max_in_window, window, min_interval, clock
+        self.recent: deque[float] = deque()
+
+    def check(self) -> float:
+        now = self.clock()
+        while self.recent and self.recent[0] <= now - self.window:
+            self.recent.popleft()
+        waits = [0.0]
+        if self.recent:
+            waits.append(self.recent[-1] + self.min_interval - now)
+        if len(self.recent) >= self.max_in_window:
+            waits.append(self.recent[0] + self.window - now)
+        return max(waits)
+
+    def take(self) -> None:
+        self.recent.append(self.clock())

@@ -204,10 +204,38 @@ class MockIB:
         if not d:
             return []
         long_name, industry, category, stock_type = d
-        cd = ContractDetails(contract=contract, longName=long_name, industry=industry, category=category)
+        full = CONTRACTS.get(contract.conId, contract)
+        cd = ContractDetails(contract=full, longName=long_name, industry=industry, category=category, timeZoneId="US/Eastern" if full.currency == "USD" else "MET")
         if hasattr(cd, "stockType"):
             cd.stockType = stock_type or ""
         return [cd]
+
+
+    async def reqHistoricalDataAsync(self, contract: Contract, **_kw: Any) -> list[Any]:
+        self._check()
+        return demo_daily_bars(contract.conId)
+
+
+CONTRACTS = {c.conId: c for c in (AAPL, MSFT, TSLA, SAP, VTI, AAPL_C)}
+
+
+def demo_daily_bars(conid: int, days: int = 400) -> list[Any]:
+    """DEMO daily bars for mock mode: a deterministic gentle uptrend with a weekly wiggle, ending at the demo
+    holding's mark. Not market data; the service labels the response source "mock"."""
+    from types import SimpleNamespace
+
+    end_price = next((px for c, _q, _avg, px, _r in HOLDINGS if c.conId == conid), 100.0)
+    out: list[Any] = []
+    day = datetime(2026, 12, 9).date()
+    while len(out) < days:
+        if day.weekday() < 5:
+            i = len(out)
+            base = end_price * (1 - 0.3 * i / days)  # i counts back from the newest bar
+            wiggle = 1 + 0.01 * (((i + 2) % 5) - 2)  # 0 on the newest bar
+            c = round(base * wiggle, 2)
+            out.append(SimpleNamespace(date=day, open=round(c * 0.995, 2), high=round(c * 1.01, 2), low=round(c * 0.985, 2), close=c, volume=1_000_000 + 10_000 * (i % 7)))
+        day -= timedelta(days=1)
+    return list(reversed(out))
 
 
 # DEMO Flex statement for mock mode. Matches the demo holdings above: SAP bought at a different EUR/USD rate than

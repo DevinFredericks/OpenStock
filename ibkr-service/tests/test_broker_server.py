@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from mwt_ibkr.broker import Broker, EventLog, backoff_delays
+from mwt_ibkr.broker import Broker, EventLog, HistoryPacer, backoff_delays
 from mwt_ibkr.config import BrokerSettings, ConfigError, ServiceConfig
 from mwt_ibkr.mock import MockIB, account_values as mock_values
 from mwt_ibkr.server import State, build_app
@@ -163,5 +163,34 @@ async def test_test_connection_reports_failure_without_breaking_live_connection(
     MockIB.fail_connect = False
     r = await (await client.post("/test-connection", headers=H, json={"port": 4002})).json()
     assert r["ok"] is True and r["accounts"] == ["DU1234567"]
+    await client.close()
+    await state.broker.stop()
+
+
+def test_history_pacer_spacing_and_window():
+    t = [0.0]
+    p = HistoryPacer(max_in_window=3, window=60, min_interval=2, clock=lambda: t[0])
+    assert p.check() == 0
+    p.take()
+    assert p.check() == 2  # too soon after the last request
+    t[0] = 2; p.take(); t[0] = 4; p.take()
+    t[0] = 6
+    assert p.check() == 54  # three in the window: wait until the first leaves it
+    t[0] = 60
+    assert p.check() == 0
+
+
+async def test_history_endpoint_reads_bars_and_paces():
+    client, state = await _client()
+    H = {"Authorization": f"Bearer {TOKEN}"}
+    r = await client.get("/history?conid=265598&years=2", headers=H)
+    data = await r.json()
+    assert r.status == 200 and data["source"] == "mock" and data["currency"] == "USD" and data["symbol"] == "AAPL"
+    assert len(data["bars"]) == 400 and data["bars"][0]["d"] < data["bars"][-1]["d"]
+    assert data["bars"][-1]["c"] == 230.0  # ends at the demo mark
+    r2 = await client.get("/history?conid=265598", headers=H)
+    assert r2.status == 429 and int(r2.headers["Retry-After"]) >= 1  # paced: 2 s between requests
+    assert (await client.get("/history?conid=abc", headers=H)).status == 400
+    assert (await client.get("/history?conid=1", headers={})).status == 401
     await client.close()
     await state.broker.stop()
