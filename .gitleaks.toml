@@ -1,0 +1,16 @@
+# Gitleaks configuration: the default rules plus an allowlist for synthetic test values only.
+title = "Market Wizards Terminal"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic values used in tests and mocks"
+regexes = [
+  '''sk-test-openai-0{6,}''',
+  '''sk-ant-test-0{6,}''',
+  '''sk-ant-abcdefghijklmnopqrstuv?''',  # privacy-allow (synthetic)
+  '''AIzaTest''',
+  '''mongodb://root:change-me@''',
+  '''mongodb://user:pass@a\.example\.net''',
+]

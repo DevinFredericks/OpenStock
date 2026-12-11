@@ -165,3 +165,17 @@ describe('structured calls', () => {
         await expect(callStructured({ ...base, demo: () => ({ action: 'buy' }) as never, settings: settings({ defaultTask: { provider: 'demo', model: '' } }), deps: { record: false } })).rejects.toMatchObject({ kind: 'invalid_output' });
     });
 });
+
+describe('log redaction', async () => {
+    const { redact, maskAccount, installConsoleRedaction } = await import('@/lib/redact');
+    it('masks account ids and credentials in text and console output', () => {
+        expect(maskAccount('DU1234567')).toBe('DU…67'); // privacy-allow (synthetic)
+        const out = redact('sync for DU1234567 and U7654321 failed; mongodb://u:hunter2@h/db token=abc123 sk-ant-abcdefghijklmnopqrstu'); // privacy-allow gitleaks:allow
+        expect(out).not.toMatch(/1234567|7654321|hunter2|abc123|abcdefghijklmnop/);
+        const lines: unknown[][] = [];
+        const fake = { log: (...a: unknown[]) => lines.push(a), info: () => {}, warn: () => {}, error: (...a: unknown[]) => lines.push(a), debug: () => {} } as unknown as Console;
+        installConsoleRedaction(fake);
+        fake.error('failed', new Error('account DU1234567 rejected'), { account: 'U7654321' }); // privacy-allow
+        expect(JSON.stringify(lines.map((l) => l.map((x) => (x instanceof Error ? x.message : x))))).not.toMatch(/1234567|7654321/);
+    });
+});

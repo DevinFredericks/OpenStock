@@ -9,6 +9,8 @@
 //   openai_compatible  chat/completions with response_format json_object
 // The schema is also written into the prompt, and every response is validated afterwards regardless.
 
+import { redact } from '@/lib/redact';
+
 export const PROVIDER_IDS = ['openai', 'anthropic', 'gemini', 'ollama', 'openai_compatible', 'demo'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
@@ -81,7 +83,7 @@ type Fetch = typeof fetch;
 async function errorFrom(res: Response, provider: string): Promise<ProviderError> {
     let detail = '';
     try { detail = (await res.text()).replace(/\s+/g, ' ').slice(0, 300); } catch { /* ignore */ }
-    detail = detail.replace(/(sk-|AIza|key=)[\w-]{6,}/g, '$1***');
+    detail = redact(detail.replace(/(sk-|AIza|key=)[\w-]{6,}/g, '$1***'));
     const ra = Number(res.headers.get('retry-after'));
     const retryAfterMs = Number.isFinite(ra) && ra > 0 ? ra * 1000 : null;
     const msg = `${provider} returned HTTP ${res.status}${detail ? `: ${detail}` : ''}`;

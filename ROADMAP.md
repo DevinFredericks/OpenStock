@@ -3,6 +3,8 @@
 Market Wizards Terminal is a personal, local-first investment terminal built on top of OpenStock. It runs on the
 branch `market-wizards-terminal`; `upstream` is the original OpenStock repo.
 
+Privacy rules, the commit/push guards and the incident log: [SECURITY-PRIVACY.md](SECURITY-PRIVACY.md).
+
 ## 1. Starting point (inspected 2026-12-10)
 
 | Item | Value |
@@ -285,7 +287,8 @@ Requirements carried forward:
     - A new paper account sends only `TotalCashValue`, so its cash would have read $0.
   - Verified live with paper trades (a round trip, a protective stop, a bracket order and a resting limit order):
     - NLV, cash, cost basis, unrealized P&L and per-fill realized P&L all match IBKR.
-    - Committed capital equals the sum of the working buy orders' quantity × limit; uncommitted cash = cash − committed.
+    - Committed capital equals the sum of the working buy orders' quantity × limit; uncommitted cash = cash −
+      committed.
     - Stop coverage and risk to stop match a hand calculation.
     - Orders placed in TWS / mobile (client 0) are visible.
   - More live-data bugs found and fixed:

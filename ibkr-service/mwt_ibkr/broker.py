@@ -14,6 +14,8 @@ from . import normalize as n
 from .config import BrokerSettings
 from .readonly import lock_down
 
+from .redact import mask_account, redact
+
 log = logging.getLogger("mwt_ibkr")
 
 SNAPSHOT_SCHEMA_VERSION = 1
@@ -32,13 +34,14 @@ def backoff_delays(base: float = 1.0, factor: float = 2.0, cap: float = 60.0):
 
 
 class EventLog:
-    """Recent events for the Settings page. Messages never contain secrets (the service never holds the
-    broker password; the Flex token is redacted at source)."""
+    """Recent events for the Settings page. Messages are redacted (account ids masked, credential-like strings
+    removed) before they are stored or logged; the service never holds the broker password."""
 
     def __init__(self, size: int = 200) -> None:
         self._items: deque[dict[str, Any]] = deque(maxlen=size)
 
     def add(self, level: str, message: str, **extra: Any) -> None:
+        message = redact(message)
         self._items.append({"at": now_iso(), "level": level, "message": message, **extra})
         getattr(log, "warning" if level == "warn" else level if level in ("info", "error") else "info")(message)
 
@@ -112,7 +115,7 @@ class Broker:
         self.connected_at = now_iso()
         self.last_error = None
         self.attempts = 0
-        self.events.add("info", f"Connected to {s.host}:{s.port} as client {s.client_id} (read-only); accounts: {', '.join(self.accounts) or 'none'}")
+        self.events.add("info", f"Connected to {s.host}:{s.port} as client {s.client_id} (read-only); accounts: {', '.join(mask_account(a) for a in self.accounts) or 'none'}")
 
     async def _run(self) -> None:
         delays = backoff_delays()

@@ -8,6 +8,7 @@ import { aiSettingsModel, type IAiSettings, type TaskAssignment } from '@/databa
 import { aiUsageModel } from '@/database/models/ai-usage.model';
 import { checkBudget, costUsd, priceFor, type Spend } from '@/lib/ai/budget';
 import { findForbidden } from '@/lib/ai/privacy';
+import { redact } from '@/lib/redact';
 import { callProvider, isConfigured, isExternal, PROVIDER_IDS, providerEnv, ProviderError, type ProviderId, type ProviderResponse } from '@/lib/ai/providers';
 import { formatIssues, parseJsonText, type Schema } from '@/lib/ai/schema';
 import { DEFAULT_PRINCIPLES, type TaskId } from '@/lib/ai/tasks';
@@ -116,7 +117,7 @@ export async function callStructured<T>(c: StructuredCall<T>): Promise<{ value: 
     const db = record ? await connectToDatabase() : null;
     const log = async (o: { ok: boolean; model: string; inputTokens: number | null; outputTokens: number | null; costUsd: number | null; errorKind?: string; error?: string; latencyMs: number }) => {
         if (!db) return;
-        await aiUsageModel(db).create({ userId: c.userId, at: new Date(), task: c.task, jobId: c.jobId ?? null, provider, modelId: o.model, external, inputTokens: o.inputTokens, outputTokens: o.outputTokens, costUsd: o.costUsd, ok: o.ok, errorKind: o.errorKind ?? null, error: o.error?.slice(0, 500) ?? null, latencyMs: o.latencyMs });
+        await aiUsageModel(db).create({ userId: c.userId, at: new Date(), task: c.task, jobId: c.jobId ?? null, provider, modelId: o.model, external, inputTokens: o.inputTokens, outputTokens: o.outputTokens, costUsd: o.costUsd, ok: o.ok, errorKind: o.errorKind ?? null, error: o.error ? redact(o.error).slice(0, 500) : null, latencyMs: o.latencyMs });
     };
 
     if (provider === 'demo') {

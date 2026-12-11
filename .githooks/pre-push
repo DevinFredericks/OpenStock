@@ -1,0 +1,3 @@
+#!/bin/sh
+# Blocks the push when any commit being pushed contains secrets or private account data.
+exec node "$(git rev-parse --show-toplevel)/scripts/privacy-check.mjs" --push

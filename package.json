@@ -13,7 +13,9 @@
     "dev:vinext": "vite dev --port 3001",
     "build:vinext": "vite build",
     "start:vinext": "wrangler dev --config dist/server/wrangler.json",
-    "deploy:vinext": "vinext-cloudflare deploy --config dist/server/wrangler.json"
+    "deploy:vinext": "vinext-cloudflare deploy --config dist/server/wrangler.json",
+    "privacy:install": "git config core.hooksPath .githooks",
+    "privacy:check": "node scripts/privacy-check.mjs --all"
   },
   "dependencies": {
     "@radix-ui/react-avatar": "^1.1.10",

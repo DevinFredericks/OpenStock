@@ -10,6 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from . import redact
 from .broker import Broker, EventLog
 from .config import ConfigError, ServiceConfig
 from .server import State, build_app, notify_app, scheduler, take_snapshot
@@ -29,6 +30,7 @@ def load_dotenv(path: Path) -> None:
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    redact.install()
     load_dotenv(Path(__file__).resolve().parent.parent / ".env")
     try:
         cfg = ServiceConfig.from_env()
