@@ -40,21 +40,23 @@ export function seriesStats(bars: Bar[]): SeriesStats | null {
     return { last, lastDate: bars[bars.length - 1].d, change1m: ch(21), change3m: ch(63), change1y: ch(252), sma50: sma(50), sma200: s200, above200: s200 === null ? null : last > s200, drawdownFrom52wHigh: hi > 0 ? last / hi - 1 : null };
 }
 
-export async function marketSeries(symbols: MarketSymbol[], o: { http?: HttpFetch; now?: Date; force?: boolean } = {}): Promise<EvidenceSet & { stats: Partial<Record<MarketSymbol, SeriesStats>>; bars: Partial<Record<MarketSymbol, Bar[]>> }> {
+const infoFor = (sym: string) => (MARKET_SERIES as Record<string, { title: string; group: string }>)[sym] ?? { title: sym, group: /-USD$/.test(sym) ? 'crypto' : 'equity' };
+
+export async function marketSeries(symbols: string[], o: { http?: HttpFetch; now?: Date; force?: boolean } = {}): Promise<EvidenceSet & { stats: Partial<Record<string, SeriesStats>>; bars: Partial<Record<string, Bar[]>> }> {
     const now = o.now ?? new Date();
-    const out: EvidenceSet & { stats: Partial<Record<MarketSymbol, SeriesStats>>; bars: Partial<Record<MarketSymbol, Bar[]>> } = { items: [], gaps: [], stats: {}, bars: {} };
+    const out: EvidenceSet & { stats: Partial<Record<string, SeriesStats>>; bars: Partial<Record<string, Bar[]>> } = { items: [], gaps: [], stats: {}, bars: {} };
     for (const sym of symbols) {
         const r = await cached(`yahoo:series:${sym}:${now.toISOString().slice(0, 13)}`, 3_600_000, async () => {
             const res = await fetchYahooHistory(sym, 'full', o.http);
             if (!res.ok) throw new Error(`Yahoo: ${res.error.message}`);
             return { bars: res.data.bars, currency: res.data.currency };
         }, { force: o.force, staleOkMs: 3 * 86_400_000 });
-        if (!r.ok) { out.gaps.push({ source: 'Yahoo Finance', topic: MARKET_SERIES[sym].title, reason: r.error }); continue; }
+        if (!r.ok) { out.gaps.push({ source: 'Yahoo Finance', topic: infoFor(sym).title, reason: r.error }); continue; }
         const stats = seriesStats(r.data.bars);
-        if (!stats) { out.gaps.push({ source: 'Yahoo Finance', topic: MARKET_SERIES[sym].title, reason: 'no bars' }); continue; }
+        if (!stats) { out.gaps.push({ source: 'Yahoo Finance', topic: infoFor(sym).title, reason: 'no bars' }); continue; }
         out.stats[sym] = stats;
         out.bars[sym] = r.data.bars;
-        out.items.push(makeEvidence({ key: `${sym}:${stats.lastDate}`, kind: MARKET_SERIES[sym].group === 'commodity' ? 'market' : 'market', title: MARKET_SERIES[sym].title, publisher: 'Yahoo Finance (daily bars, unofficial)', url: `https://finance.yahoo.com/quote/${encodeURIComponent(sym)}`, publishedAt: null, eventDate: stats.lastDate, retrievedAt: r.retrievedAt.toISOString(), cache: r.state, structured: true, data: { symbol: sym, group: MARKET_SERIES[sym].group, currency: r.data.currency, ...stats }, excerpt: null }));
+        out.items.push(makeEvidence({ key: `${sym}:${stats.lastDate}`, kind: 'market', title: infoFor(sym).title, publisher: 'Yahoo Finance (daily bars, unofficial)', url: `https://finance.yahoo.com/quote/${encodeURIComponent(sym)}`, publishedAt: null, eventDate: stats.lastDate, retrievedAt: r.retrievedAt.toISOString(), cache: r.state, structured: true, data: { symbol: sym, group: infoFor(sym).group, currency: r.data.currency, ...stats }, excerpt: null }));
     }
     return out;
 }

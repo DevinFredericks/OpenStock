@@ -1,7 +1,7 @@
 // Evidence: every fact a model may use, with where it came from and how fresh it is. Models never see data that is
 // not an Evidence item, and every claim they make must cite Evidence ids. Pure; safe in client components.
 
-export const EVIDENCE_KINDS = ['price', 'technical', 'fundamentals', 'filing', 'news', 'earnings', 'macro', 'market', 'web', 'portfolio', 'monitor', 'profile', 'estimate'] as const;
+export const EVIDENCE_KINDS = ['price', 'technical', 'fundamentals', 'filing', 'news', 'earnings', 'macro', 'market', 'web', 'portfolio', 'monitor', 'profile', 'estimate', 'knowledge'] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
 // fresh = fetched for this run; cached = reused within its time-to-live; stale = the source failed and an older copy

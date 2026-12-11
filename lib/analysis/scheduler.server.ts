@@ -8,6 +8,11 @@ import { analysisSettingsModel } from '@/database/models/analysis-settings.model
 import { CALENDARS } from '@/lib/market-history/calendar';
 import { dueSlot } from '@/lib/analysis/schedule';
 import { startAnalysisRun } from '@/lib/analysis/run.server';
+import { aiSettingsModel } from '@/database/models/ai-settings.model';
+import { monitorModel } from '@/database/models/monitor.model';
+import { dueBriefing, type BriefingSchedule } from '@/lib/research/schedule';
+import { startJob, recoverInterrupted } from '@/lib/research/jobs.server';
+import { runMonitor } from '@/lib/research/monitors.server';
 
 const TICK_MS = 60_000;
 type G = typeof globalThis & { __mwtScheduler?: { timer: ReturnType<typeof setInterval>; lastTickAt: string | null; lastError: string | null } };
@@ -27,6 +32,26 @@ export async function tick(now = new Date()): Promise<{ started: string[] }> {
         if (!slot) continue;
         const r = await startAnalysisRun(u.userId, slot.kind, { slot: slot.id, now });
         if (r.started) started.push(`${u.userId}:${slot.id}`);
+    }
+    // AI briefings (Phase 4): off unless the user enabled a schedule in AI settings
+    await recoverInterrupted(now);
+    const ai = await aiSettingsModel(db).find({ 'schedule.enabled': true }).lean();
+    for (const a of ai) {
+        const slot = dueBriefing(a.schedule as BriefingSchedule, now);
+        if (!slot) continue;
+        const r = await startJob(a.userId, { kind: 'briefing', briefing: slot.kind }, { trigger: 'scheduled', slot: slot.id, now });
+        if (r.started) started.push(`${a.userId}:${slot.id}`);
+    }
+    // Monitors on their own schedule (daily after 06:00 UTC; weekly on Mondays); "with briefings" ones run inside briefings
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 6));
+    if (now >= dayStart) {
+        const due = await monitorModel(db).find({ enabled: true, $or: [
+            { schedule: 'daily', $or: [{ lastRunAt: null }, { lastRunAt: { $lt: dayStart } }] },
+            ...(now.getUTCDay() === 1 ? [{ schedule: 'weekly', $or: [{ lastRunAt: null }, { lastRunAt: { $lt: dayStart } }] }] : []),
+        ] }).lean();
+        for (const m of due) {
+            await runMonitor(m.userId, String(m._id), { now }).then(() => started.push(`${m.userId}:monitor:${m._id}`)).catch((e) => console.error('[scheduler] monitor', String(m._id), (e as Error).message));
+        }
     }
     return { started };
 }
@@ -48,5 +73,5 @@ export function startScheduler(): void {
         }
     }
     setTimeout(run, 5_000).unref?.();
-    console.log('[scheduler] analysis scheduler started (checks every minute)');
+    console.log('[scheduler] analysis and research scheduler started (checks every minute)');
 }
