@@ -8,6 +8,7 @@ branch `market-wizards-terminal`; `upstream` is the original OpenStock repo.
 | Item | Value |
 | --- | --- |
 | Upstream commit | `78247c1` (OpenStock main, Dec 2026) |
+| Phase 2 checkpoint | `e8426ba` (approved; Phase 3 starts here) |
 | Framework | Next.js 15.5.28 (App Router, Turbopack), React 19, TypeScript `strict: true` |
 | Auth | Better Auth 1.7 (email/password; Google/GitHub when keys are set), MongoDB adapter, 5-minute cookie cache |
 | Database | MongoDB through Mongoose 8; models in `database/models`, bound with `modelOn()` so Cloudflare Workers also works |
@@ -90,25 +91,26 @@ branch `market-wizards-terminal`; `upstream` is the original OpenStock repo.
 
 ### Phase 2: Broker data (read-only IBKR) (this branch)
 
-Done; see the Phase 2 change log below. Partly verified on a paper account via IB Gateway on 2026-12-11: connection,
-linking, sync and the account balances. Orders, positions and stop coverage still need a run with paper trades.
+**Approved 2026-12-11** after paper-account integration tests via IB Gateway (results in the Phase 2 change log).
+The Flex history import is **deferred**: the code, settings fields and mock tests stay in place, and it can be
+configured later with a Flex token and query ID (`ibkr-service/README.md`).
 
-### Phase 3: AI research and briefings
+### Phase 3: Deterministic analysis, screening and capital deployment (this branch)
 
-Provider interface with Gemini and Ollama; research records per instrument; scheduled daily briefing (Inngest);
-opportunity screening against plans.
+Quantitative foundation for the Phase 4 AI analyst. No LLM output and no order placement in this phase.
+Scope: historical OHLCV service with caching; technical indicators; configurable opportunity screeners; capital
+deployment mandates; position sizing; strategy profiles; a programmable chart with plans, orders and executions;
+scheduled screening; and a versioned investment context with stored snapshots. See the Phase 3 change log.
 
-Requirements carried from Phase 2:
-- Feed models only `buildInvestmentContext(userId)` (`lib/terminal/context.server.ts`). It is server-side and structured,
-  with freshness, `gaps` and `caveats`. Never let a model fetch brokerage data itself.
+### Phase 4: AI analyst, journal, knowledge base, performance
+
+Requirements carried forward:
+- Feed models only `buildInvestmentContext(userId)` (`lib/terminal/context.server.ts`). It is server-side and
+  structured, with a schema version, freshness, `gaps` and `caveats`. Never let a model fetch brokerage data itself.
 - Refuse to brief, or say so prominently, when `freshness.broker.dataStatus` is not `fresh` or `demoData` is true.
 - Keep recommendations separate from actual orders. The terminal stays read-only towards IBKR.
-- Store each briefing with the context `generatedAt` and model name, so later review (Phase 4) can see what it knew.
-- Start Phase 3 only after a successful paper-account run of Phase 2 (below).
-
-### Phase 4: Journal, knowledge base, performance
-
-Investment journal, searchable research memory, and tracking how past plans and recommendations performed.
+- Store each recommendation with the context snapshot id it was given, so it can be judged against what was known.
+- Investment journal, searchable research memory, and tracking how past plans and recommendations performed.
 
 ## 4. Change log
 
