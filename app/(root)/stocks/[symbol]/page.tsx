@@ -8,6 +8,7 @@ import AlphaiNewsCard from "@/components/stocks/AlphaiNewsCard";
 import StockChart from "@/components/stocks/StockChart";
 import Panel from "@/components/Panel";
 import InvestmentPlanSection from "@/components/terminal/InvestmentPlanSection";
+import StockAnalysisSection from "@/components/analysis/StockAnalysisSection";
 import {
     TECHNICAL_ANALYSIS_WIDGET_CONFIG,
     COMPANY_PROFILE_WIDGET_CONFIG,
@@ -110,6 +111,9 @@ export default async function StockDetails({ params }: StockDetailsPageProps) {
                             </div>
                         </Panel>
                     )}
+                    <Suspense fallback={<Panel title="Analysis chart" sub="Loading price history…"><div style={{ height: 420 }} /></Panel>}>
+                        <StockAnalysisSection symbol={symbol} />
+                    </Suspense>
                     <Panel title={t('financialsTitle')} sub={t('financialsSub')}>
                         <TradingViewWidget
                             scriptUrl={`${scriptUrl}financials.js`}
