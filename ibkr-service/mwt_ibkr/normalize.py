@@ -163,6 +163,11 @@ def conditions_text(order: Any) -> str | None:
     return "; ".join(type(c).__name__ + (f"({getattr(c, 'price', '')})" if hasattr(c, "price") else "") for c in conds)
 
 
+def price_or_none(v: Any) -> float | None:
+    x = num(v)
+    return None if x is None or x == 0 else x
+
+
 def order_json(trade: Any) -> dict[str, Any]:
     order, status, contract = trade.order, trade.orderStatus, trade.contract
     filled = num(getattr(status, "filled", None))
@@ -189,9 +194,11 @@ def order_json(trade: Any) -> dict[str, Any]:
         "filled": filled,
         "remaining": remaining,
         "avgFillPrice": num(getattr(status, "avgFillPrice", None)) or None,
-        "lmtPrice": num(getattr(order, "lmtPrice", None)),
-        "auxPrice": num(getattr(order, "auxPrice", None)),
-        "trailStopPrice": num(getattr(order, "trailStopPrice", None)),
+        # IBKR sends 0 for price fields an order type does not use (seen live: "limit 0" on a stop, "stop 0" on a
+        # limit), and copies the stop price into trailStopPrice on plain stops. Report those as not set.
+        "lmtPrice": price_or_none(getattr(order, "lmtPrice", None)),
+        "auxPrice": price_or_none(getattr(order, "auxPrice", None)),
+        "trailStopPrice": price_or_none(getattr(order, "trailStopPrice", None)) if (text(getattr(order, "orderType", None)) or "").upper().startswith("TRAIL") else None,
         "trailingPercent": num(getattr(order, "trailingPercent", None)),
         "tif": text(getattr(order, "tif", None)),
         "goodTillDate": text(getattr(order, "goodTillDate", None)),

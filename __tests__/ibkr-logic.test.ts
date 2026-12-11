@@ -3,7 +3,7 @@ import { stopCoverage, type CoverageOrder } from '@/lib/ibkr/coverage';
 import { committedCapital, orderRole, uncommittedCash, type PendingOrder } from '@/lib/ibkr/orders';
 import { baseCurrencyPnl, historicalCost, investmentGain, modifiedDietz, originalRisk, type Fill } from '@/lib/ibkr/history';
 import { fieldsToCarry, reconcileCandidates } from '@/lib/ibkr/reconcile';
-import { brokerDataStatus, newExecutionIds, planOrders, planPositions, shouldApplySnapshot } from '@/lib/ibkr/sync-plan';
+import { brokerDataStatus, clearedOrderFields, newExecutionIds, planOrders, planPositions, shouldApplySnapshot } from '@/lib/ibkr/sync-plan';
 import { instrumentFromContract } from '@/lib/ibkr/mapping';
 import { parseSnapshot, type IbContract } from '@/lib/ibkr/snapshot';
 
@@ -143,6 +143,19 @@ describe('committed capital', () => {
         expect(uncommittedCash(null, 0)).toBeNull();
     });
 
+    it('bracket children from TWS / mobile (no parentId, whyHeld "child") are neither protection nor commitments', () => {
+        // Seen live: a buy with an attached stop, placed in TWS, reached the API with parentId 0
+        const child = order({ permId: 2, whyHeld: 'child,trigger', auxPrice: 90 });
+        const c = stopCoverage(longPos, [child]);
+        expect(c.status).not.toBe('full');
+        expect(c.coveredQty).toBe(0);
+        expect(c.excluded).toEqual([{ permId: 2, reason: 'awaiting_entry' }]);
+        expect(stopCoverage(longPos, [order({ whyHeld: 'trigger' })]).coveredQty).toBe(100); // a plain held stop still counts
+        expect(committedCapital([pending({ whyHeld: 'child' })], new Map(), new Map(), fx).committedBase).toBe(0);
+        expect(orderRole({ action: 'SELL', orderType: 'STP', whyHeld: 'child,trigger' }, 0)).toBe('attached_exit');
+        expect(orderRole({ action: 'SELL', orderType: 'STP', whyHeld: 'child,trigger' }, 100)).toBe('attached_exit');
+    });
+
     it('order roles', () => {
         expect(orderRole({ action: 'SELL', orderType: 'STP' }, 100)).toBe('exit_stop');
         expect(orderRole({ action: 'SELL', orderType: 'LMT' }, 100)).toBe('exit_limit');
@@ -202,6 +215,14 @@ describe('performance net of flows', () => {
 });
 
 describe('sync planning', () => {
+    it('fields IBKR cleared are removed on the next sync, not kept at their old value', () => {
+        // e.g. whyHeld "child" disappears once the bracket's entry fills; a stale "child" would hide a real stop
+        expect(clearedOrderFields({ whyHeld: null, lmtPrice: null, auxPrice: 95, parentId: undefined, ocaGroup: 'G' }))
+            .toEqual(expect.arrayContaining(['whyHeld', 'lmtPrice', 'parentId']));
+        expect(clearedOrderFields({ whyHeld: null, auxPrice: 95, ocaGroup: 'G' })).not.toContain('auxPrice');
+        expect(clearedOrderFields({ whyHeld: null, auxPrice: 95, ocaGroup: 'G' })).not.toContain('ocaGroup');
+    });
+
     it('skips duplicate and out-of-order snapshots', () => {
         expect(shouldApplySnapshot('2026-12-10T10:00:00Z', null)).toBe(true);
         expect(shouldApplySnapshot('2026-12-10T10:00:00Z', '2026-12-10T10:00:00Z')).toBe(false);

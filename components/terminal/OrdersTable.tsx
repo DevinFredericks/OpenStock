@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 
 const ROLE: Record<OrderRow['role'], { label: string; tone: string }> = {
     entry: { label: 'Entry', tone: 'is-up' },
+    attached_exit: { label: 'Attached exit · waits for entry', tone: '' },
     exit_stop: { label: 'Protective stop', tone: '' },
     exit_limit: { label: 'Take profit', tone: '' },
     exit_other: { label: 'Exit', tone: '' },
@@ -34,7 +35,8 @@ export default function OrdersTable({ orders, compact = false }: { orders: Order
                 </thead>
                 <tbody>
                     {orders.map((o) => {
-                        const trigger = o.trailStopPrice ?? o.auxPrice;
+                        // A trailing order's auxPrice is the trail amount, not a price: only its computed stop is a trigger
+                        const trigger = o.orderType.toUpperCase().startsWith('TRAIL') ? o.trailStopPrice : o.auxPrice;
                         return (
                             <tr key={o.id}>
                                 <td><span className="mono font-semibold text-foreground">{o.symbol}</span><span className="block text-[11px] text-faint">{o.accountId} · {o.currency}</span></td>

@@ -51,3 +51,13 @@ export function brokerDataStatus(lastSuccessAt: string | null, intervalMinutes: 
     const age = now.getTime() - Date.parse(lastSuccessAt);
     return age > Math.max(2 * intervalMinutes, 10) * 60_000 ? 'stale' : 'fresh';
 }
+
+// Order fields IBKR can clear between syncs. A null in the snapshot means "no longer set": remove the stored value.
+const CLEARABLE_ORDER_FIELDS = [
+    'parentId', 'totalQuantity', 'filled', 'remaining', 'avgFillPrice', 'lmtPrice', 'auxPrice', 'trailStopPrice',
+    'trailingPercent', 'goodTillDate', 'ocaGroup', 'conditions', 'whyHeld',
+] as const;
+
+export function clearedOrderFields(o: Partial<Record<(typeof CLEARABLE_ORDER_FIELDS)[number], unknown>>): string[] {
+    return CLEARABLE_ORDER_FIELDS.filter((k) => o[k] === null || o[k] === undefined);
+}

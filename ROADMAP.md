@@ -275,13 +275,27 @@ Investment journal, searchable research memory, and tracking how past plans and 
   - Two bugs found and fixed:
     - Re-subscribing to account updates timed out on the live Gateway, so every sync failed safely.
     - A new paper account sends only `TotalCashValue`, so its cash would have read $0.
-  - Not yet verified live: positions, orders, stop coverage, executions and Flex, because the account was empty.
+  - Verified live with paper trades (a round trip, a protective stop, a bracket order and a resting limit order):
+    - NLV, cash, cost basis, unrealized P&L and per-fill realized P&L all match IBKR.
+    - Committed capital equals the sum of the working buy orders' quantity × limit; uncommitted cash = cash − committed.
+    - Stop coverage and risk to stop match a hand calculation.
+    - Orders placed in TWS / mobile (client 0) are visible.
+  - More live-data bugs found and fixed:
+    - Completed orders report totalQuantity 0; the amount filled is in filledQuantity.
+    - Unused price fields arrive as 0 ("Limit 0.0000" on a stop), and plain stops repeat their stop price as
+      trailStopPrice.
+    - Bracket children placed in TWS reach the API with no parentId, so `whyHeld: "child"` is the only sign. These
+      were labelled "Entry" and could have counted as protection before their entry filled.
+    - Fields IBKR clears between syncs (such as that `child` flag) were never removed from stored orders.
+  - Not yet verified live: Flex history import.
   - Not tested on a live (real-money) account.
 
 **Known limitations (Phase 2)**
 
 - Positions and orders are unverified on live data until paper trades are synced. Expect field-level surprises, e.g.
   accounts where `reqPositions` and `portfolio` disagree. These are reported as sync warnings.
+- A page loaded during a sync can show part of the import, e.g. some of a batch of executions. It is complete on
+  the next load, and the sync time updates only when the import has finished.
 - When IBKR sends no per-currency cash balances, cash shows as IBKR's total in the base currency, with a sync warning.
   Currency exposure for that cash then shows as base currency only.
 - The API gives only today's executions. Older history, deposits and trade-date FX need Flex, up to 365 days per

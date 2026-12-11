@@ -28,7 +28,12 @@ export type CoverageOrder = {
     ocaGroup: string | null;
     hasConditions: boolean;
     active: boolean;
+    // IBKR's reason an order is held. "child" = attached to a parent order that has not filled yet. Orders placed
+    // in TWS / mobile reach other API clients without a parentId, so this is the only sign of a bracket child.
+    whyHeld?: string | null;
 };
+
+export const awaitingParent = (o: Pick<CoverageOrder, 'whyHeld'>) => /\bchild\b/i.test(o.whyHeld ?? '');
 
 export type CoverageInput = {
     quantity: number; // signed: negative = short
@@ -99,6 +104,7 @@ export function stopCoverage(p: CoverageInput, orders: CoverageOrder[], allOrder
         if (!o.active || !STOP_TYPES.has((o.orderType ?? '').toUpperCase())) continue;
         if ((o.action ?? '').toUpperCase() !== closing) { excluded.push({ permId: o.permId, reason: 'wrong_side' }); continue; }
         if (o.hasConditions) { excluded.push({ permId: o.permId, reason: 'conditional' }); continue; }
+        if (awaitingParent(o)) { excluded.push({ permId: o.permId, reason: 'awaiting_entry' }); continue; }
         if (o.parentId) {
             const parent = allOrders.find((x) => x.orderId === o.parentId && x.clientId === o.clientId);
             // Parent still working and not fully filled: this stop belongs to an entry that hasn't happened.

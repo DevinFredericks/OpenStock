@@ -3,7 +3,7 @@
 // is valued at the current price or its trigger and flagged as estimated.
 
 import type { CoverageOrder } from '@/lib/ibkr/coverage';
-import { STOP_TYPES } from '@/lib/ibkr/coverage';
+import { STOP_TYPES, awaitingParent } from '@/lib/ibkr/coverage';
 
 export type PendingOrder = CoverageOrder & {
     conid: number | null;
@@ -12,13 +12,14 @@ export type PendingOrder = CoverageOrder & {
     symbol: string;
 };
 
-export type OrderRole = 'entry' | 'exit_stop' | 'exit_limit' | 'exit_other' | 'cover' | 'unknown';
+export type OrderRole = 'entry' | 'attached_exit' | 'exit_stop' | 'exit_limit' | 'exit_other' | 'cover' | 'unknown';
 
 // What an order does relative to the current position in that contract.
-export function orderRole(o: Pick<PendingOrder, 'action' | 'orderType'>, positionQty: number): OrderRole {
+export function orderRole(o: Pick<PendingOrder, 'action' | 'orderType' | 'whyHeld'>, positionQty: number): OrderRole {
     const action = (o.action ?? '').toUpperCase();
     const type = (o.orderType ?? '').toUpperCase();
     if (action !== 'BUY' && action !== 'SELL') return 'unknown';
+    if (awaitingParent(o)) return 'attached_exit'; // a bracket's stop or target, live only once its entry fills
     const closes = (positionQty > 0 && action === 'SELL') || (positionQty < 0 && action === 'BUY');
     if (!closes) return 'entry'; // a buy with no short, or a sell with no long (opens/extends a short)
     if (STOP_TYPES.has(type)) return 'exit_stop';
@@ -56,7 +57,7 @@ export function committedCapital(
 ): CommittedCapital {
     const items: (Commitment & { oca: string | null })[] = [];
     for (const o of orders) {
-        if (!o.active || (o.action ?? '').toUpperCase() !== 'BUY' || o.parentId) continue;
+        if (!o.active || (o.action ?? '').toUpperCase() !== 'BUY' || o.parentId || awaitingParent(o)) continue;
         const pos = o.conid !== null ? positionQtyByConid.get(o.conid) ?? 0 : 0;
         if (pos < 0) continue; // a buy against a short covers it: no new capital at risk
         const qty = o.remaining ?? Math.max(0, (o.totalQuantity ?? 0) - (o.filled ?? 0));

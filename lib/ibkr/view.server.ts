@@ -256,7 +256,7 @@ export async function loadBrokerView(userId: string, portfolio: PortfolioView, n
     const asCoverage = (o: OrderRow) => ({
         permId: o.permId, orderId: null as number | null, clientId: o.clientId, parentId: o.parentId, action: o.action, orderType: o.orderType,
         totalQuantity: o.totalQuantity, filled: o.filled, remaining: o.remaining, lmtPrice: o.lmtPrice, auxPrice: o.auxPrice,
-        trailStopPrice: o.trailStopPrice, trailingPercent: o.trailingPercent, ocaGroup: o.ocaGroup, hasConditions: o.hasConditions, active: true,
+        trailStopPrice: o.trailStopPrice, trailingPercent: o.trailingPercent, ocaGroup: o.ocaGroup, hasConditions: o.hasConditions, active: true, whyHeld: o.whyHeld,
     });
     // Bracket parents are matched by orderId + clientId, so keep those on the coverage inputs
     const orderIdOf = new Map(orderDocs.map((o) => [o.permId, num(o.orderId)]));

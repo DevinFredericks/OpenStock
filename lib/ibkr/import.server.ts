@@ -16,7 +16,7 @@ import { positionModel } from '@/database/models/position.model';
 import { syncLogModel } from '@/database/models/sync-log.model';
 import { instrumentFromContract } from '@/lib/ibkr/mapping';
 import type { IbContract, IbOrder, IbSnapshot } from '@/lib/ibkr/snapshot';
-import { newExecutionIds, planOrders, planPositions, positionKey, shouldApplySnapshot } from '@/lib/ibkr/sync-plan';
+import { clearedOrderFields, newExecutionIds, planOrders, planPositions, positionKey, shouldApplySnapshot } from '@/lib/ibkr/sync-plan';
 
 type Db = Awaited<ReturnType<typeof connectToDatabase>>;
 
@@ -238,7 +238,13 @@ export async function importSnapshot(userId: string, snap: IbSnapshot): Promise<
                 $set: { ...doc, ...(o.active ? {} : { inactiveSince: takenAt }) },
                 $setOnInsert: clean({ firstSeenAt: takenAt, initialTrigger: o.trailStopPrice ?? o.auxPrice }),
                 ...(statusChanged ? { $push: { statusHistory: { $each: [clean({ status: doc.status, at: takenAt, filled: o.filled })], $slice: -50 } } } : {}),
-                ...(o.active ? { $unset: { inactiveSince: 1 } } : {}),
+                ...(() => {
+                    // Broker fields IBKR has cleared since the last sync (e.g. whyHeld "child" once the parent fills)
+                    // must be removed, not left at their old value: `clean` drops nulls from $set.
+                    const unset = Object.fromEntries(clearedOrderFields(o).map((k) => [k, 1 as const]));
+                    if (o.active) unset.inactiveSince = 1;
+                    return Object.keys(unset).length ? { $unset: unset } : {};
+                })(),
             },
             { upsert: true },
         );

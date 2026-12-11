@@ -109,3 +109,16 @@ def test_completed_order_quantity_from_filled_quantity():
                       orderStatus=OrderStatus(status="Cancelled"))
     c = n.order_json(cancelled)
     assert c["totalQuantity"] is None and c["filled"] is None  # unknown, not zero
+
+
+def test_unused_order_prices_are_none():
+    # Seen live: a STP has lmtPrice 0 and trailStopPrice = its stop; a LMT has auxPrice 0
+    from ib_async import Order, OrderStatus, Stock, Trade
+    stp = n.order_json(Trade(contract=Stock("ACME", "SMART", "USD"),
+                             order=Order(permId=1, action="SELL", orderType="STP", totalQuantity=100, lmtPrice=0, auxPrice=95, trailStopPrice=95),
+                             orderStatus=OrderStatus(status="PreSubmitted", whyHeld="trigger")))
+    assert stp["lmtPrice"] is None and stp["auxPrice"] == 95 and stp["trailStopPrice"] is None
+    lmt = n.order_json(Trade(contract=Stock("MSFT", "SMART", "USD"),
+                             order=Order(permId=2, action="BUY", orderType="LMT", totalQuantity=100, lmtPrice=120, auxPrice=0),
+                             orderStatus=OrderStatus(status="Submitted")))
+    assert lmt["lmtPrice"] == 120 and lmt["auxPrice"] is None
