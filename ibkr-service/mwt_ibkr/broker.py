@@ -217,13 +217,19 @@ class Broker:
         out_accounts = []
         for account in accounts:
             summary_ok = True
-            try:
-                # Subscribes this account's updates: portfolio (market values, P&L) and account values (cash by currency)
-                await asyncio.wait_for(ib.reqAccountUpdatesAsync(account), timeout=20)
-            except Exception as e:  # noqa: BLE001
-                summary_ok = False
-                warnings.append(f"{account}: account updates failed: {self._describe(e)}")
+            # ib_async subscribes to account updates on connect, and IBKR keeps those values streaming. Asking
+            # again for an account already subscribed gets no "download end" from IB Gateway, so the request
+            # would time out: only subscribe when nothing is cached for this account yet.
+            if not _has_net_liquidation(ib.accountValues(account)):
+                try:
+                    # Subscribes this account's updates: portfolio (market values, P&L) and account values (cash by currency)
+                    await asyncio.wait_for(ib.reqAccountUpdatesAsync(account), timeout=20)
+                except Exception as e:  # noqa: BLE001
+                    summary_ok = False
+                    warnings.append(f"{account}: account updates failed: {self._describe(e)}")
             values = n.account_summary(ib.accountValues(account), account)
+            if n.cash_from_total(values):
+                warnings.append(f"{account}: IBKR sent no per-currency cash balances; cash shown as total cash in {values['baseCurrency']}")
             if values["summary"]["netLiquidation"] is None:
                 summary_ok = False
                 warnings.append(f"{account}: net liquidation not reported")
@@ -277,3 +283,7 @@ def _count_by(rows: list[dict[str, Any]], key: str) -> dict[str, int]:
         k = str(r.get(key))
         out[k] = out.get(k, 0) + 1
     return out
+
+
+def _has_net_liquidation(values: list[Any]) -> bool:
+    return any(getattr(v, "tag", None) == "NetLiquidation" and getattr(v, "value", None) not in (None, "") for v in values)

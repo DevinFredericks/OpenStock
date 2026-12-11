@@ -78,3 +78,19 @@ def test_merge_positions_keeps_holdings_missing_from_portfolio_updates():
     merged, warnings = n.merge_positions([], pos)
     assert len(merged) == 1 and merged[0]["quantity"] == 5.0
     assert any("no market price" in w for w in warnings)
+
+
+def test_total_cash_used_when_no_per_currency_rows():
+    # Seen live on a new paper account: TotalCashValue only, no CashBalance rows
+    s = n.account_summary([AccountValue("DU1", "NetLiquidation", "1000000", "USD", ""),
+                           AccountValue("DU1", "TotalCashValue", "1000000", "USD", "")], "DU1")
+    assert n.cash_from_total(s) is True
+    assert s["cash"] == [{"currency": "USD", "amount": 1000000.0, "rateToBase": 1.0}]
+
+
+def test_total_cash_not_used_when_rows_exist_or_total_missing():
+    s = n.account_summary(MockIB().accountValues(), "DU1234567")
+    rows = list(s["cash"])
+    assert n.cash_from_total(s) is False and s["cash"] == rows
+    empty = n.account_summary([AccountValue("DU1", "NetLiquidation", "1000", "USD", "")], "DU1")
+    assert n.cash_from_total(empty) is False and empty["cash"] == []

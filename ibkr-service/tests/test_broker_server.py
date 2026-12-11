@@ -5,7 +5,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from mwt_ibkr.broker import Broker, EventLog, backoff_delays
 from mwt_ibkr.config import BrokerSettings, ConfigError, ServiceConfig
-from mwt_ibkr.mock import MockIB
+from mwt_ibkr.mock import MockIB, account_values as mock_values
 from mwt_ibkr.server import State, build_app
 
 TOKEN = "t" * 40
@@ -48,6 +48,36 @@ async def test_snapshot_contents():
     assert len(s["openOrders"]) == 11 and s["ordersComplete"] is True
     assert s["orderSources"] == {"0": 10, "3": 1}  # TWS orders (client 0) and another API client are both visible
     assert len(s["executions"]) == 2
+    await b.stop()
+
+
+async def test_snapshot_does_not_resubscribe_cached_account(monkeypatch):
+    # IB Gateway never answers a second account-updates request for an account ib_async already subscribed on
+    # connect (seen live on a paper account): the snapshot must use the streamed values instead of timing out.
+    calls = []
+
+    async def never_answers(self, account):
+        calls.append(account)
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(MockIB, "reqAccountUpdatesAsync", never_answers)
+    b = await _connected_broker()
+    s = await asyncio.wait_for(b.snapshot(), timeout=5)
+    assert calls == [] and s["accounts"][0]["summary"]["netLiquidation"] is not None
+    await b.stop()
+
+
+async def test_snapshot_subscribes_when_nothing_cached(monkeypatch):
+    calls = []
+
+    async def record(self, account):
+        calls.append(account)
+
+    monkeypatch.setattr(MockIB, "reqAccountUpdatesAsync", record)
+    monkeypatch.setattr(MockIB, "accountValues", lambda self, account="": [] if not calls else mock_values())
+    b = await _connected_broker()
+    s = await b.snapshot()
+    assert calls == ["DU1234567"] and s["accounts"][0]["summary"]["netLiquidation"] is not None
     await b.stop()
 
 

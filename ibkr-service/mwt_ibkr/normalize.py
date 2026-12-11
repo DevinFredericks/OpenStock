@@ -127,6 +127,18 @@ def account_summary(values: Iterable[Any], account: str) -> dict[str, Any]:
     return {"baseCurrency": base_currency, "summary": summary, "cash": cash_rows, "fxRatesToBase": rates}
 
 
+def cash_from_total(values: dict[str, Any]) -> bool:
+    """Some accounts (seen on a new paper account) send TotalCashValue but no per-currency CashBalance rows.
+    Without a row the account's cash would read as zero, so use IBKR's own total, in the base currency it is
+    reported in, as a single row. Returns True when it did so (the caller adds a warning)."""
+    total, base = values["summary"].get("totalCash"), values.get("baseCurrency")
+    if values["cash"] or total is None or not base:
+        return False
+    values["cash"] = [{"currency": base, "amount": total, "rateToBase": 1.0}]
+    values["fxRatesToBase"] = {**values["fxRatesToBase"], base: 1.0}
+    return True
+
+
 def position_json(item: Any, details: Any | None = None) -> dict[str, Any]:
     """A holding from a PortfolioItem (has market data) or a Position (quantity and cost only)."""
     contract = item.contract
