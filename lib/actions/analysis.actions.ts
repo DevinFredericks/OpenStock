@@ -24,13 +24,19 @@ const refresh = () => { for (const p of ['/opportunities', '/strategies', '/depl
 
 // ---- Runs ----
 
-export async function runAnalysisNow(): Promise<ActionResult & { busy?: boolean }> {
-    return run(async () => {
-        const userId = await requireUserId();
+export type RunStartResult = { ok: true; id: string } | { ok: false; error: string; runningId?: string };
+
+export async function runAnalysisNow(): Promise<RunStartResult> {
+    let userId: string;
+    try { userId = await requireUserId(); } catch { return { ok: false, error: 'Please sign in again' }; }
+    try {
         const r = await startAnalysisRun(userId, 'manual');
-        if (!r.started) return { ok: false, error: 'An analysis run is already in progress', busy: true, id: r.runId ?? undefined } as ActionResult;
+        if (!r.started) return { ok: false, error: 'An analysis run is already in progress', runningId: r.runId ?? undefined };
         return { ok: true, id: r.runId };
-    });
+    } catch (e) {
+        console.error('Analysis run failed to start', e);
+        return { ok: false, error: 'The analysis could not be started' };
+    }
 }
 
 export async function getRunProgress(runId: string): Promise<RunSummary | null> {
@@ -124,8 +130,12 @@ export async function createProfileFromTemplate(templateKey: string): Promise<Ac
     });
 }
 
-export type ProfileInput = Omit<StrategyProfileData, 'templateKey' | 'technical'> & {
-    technical: { allowedTrends: string[]; maxAnnualVolatility: number | string | null; thresholds?: Record<string, number | string>; weights?: Record<string, number | string> };
+type Num = number | string;
+// Percentages arrive as typed (5 = 5%) and are stored as fractions.
+export type ProfileInput = Pick<StrategyProfileData, 'name' | 'description' | 'timeframe' | 'benchmark' | 'fundamentalCriteria' | 'qualitativeCriteria'> & {
+    technical: { allowedTrends: string[]; maxAnnualVolatility: Num | null; thresholds?: Record<string, Num>; weights?: Record<string, Num> };
+    constraints: { maxPositionPct: Num; maxSectorPct: Num; maxPortfolioRiskPct: Num };
+    risk: { riskPerTradePct: Num; minRewardRisk: Num; requireStop: boolean };
 };
 
 export async function saveProfile(id: string, input: ProfileInput): Promise<ActionResult> {

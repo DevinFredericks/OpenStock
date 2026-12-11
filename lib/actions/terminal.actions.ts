@@ -1,7 +1,5 @@
 'use server';
 
-export type { ActionResult } from '@/lib/actions/validate';
-
 // Writes for the terminal: positions, cash, plans and settings. Server actions are public endpoints, so every
 // input is re-validated here and every query is scoped to the session's userId (requireUserId re-checks the DB).
 
