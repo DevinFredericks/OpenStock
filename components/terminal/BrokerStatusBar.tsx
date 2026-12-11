@@ -22,6 +22,12 @@ export default function BrokerStatusBar({ status, className }: { status: BrokerS
     return (
         <p className={cn('flex flex-wrap items-center gap-2 text-[12.5px] text-faint', className)} data-testid="broker-status">
             <span className={cn('pill h-6 px-2', conn.tone)}>{conn.label}</span>
+            {!status.linkedAccounts.length && (
+                <>
+                    <span className="pill h-6 bg-warn/15 px-2 text-warn">No account linked: IBKR data is not included</span>
+                    <Link href="/settings#ibkr" className="text-brand-ink">Link an account</Link>
+                </>
+            )}
             {status.environment !== 'unknown' && <span className={cn('pill h-6 px-2', status.environment === 'live' ? 'is-down' : '')}>{status.environment === 'live' ? 'Live account' : 'Paper account'}</span>}
             {status.source === 'mock' && <span className="pill h-6 bg-warn/15 px-2 text-warn">Demo data (mock service)</span>}
             <span>
