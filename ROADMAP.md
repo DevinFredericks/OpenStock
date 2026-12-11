@@ -102,14 +102,20 @@ Scope: historical OHLCV service with caching; technical indicators; configurable
 deployment mandates; position sizing; strategy profiles; a programmable chart with plans, orders and executions;
 scheduled screening; and a versioned investment context with stored snapshots. See the Phase 3 change log.
 
+**Status 2026-12-11: functional and tested, awaiting review.** Phase 4 does not start without approval.
+
 ### Phase 4: AI analyst, journal, knowledge base, performance
 
 Requirements carried forward:
-- Feed models only `buildInvestmentContext(userId)` (`lib/terminal/context.server.ts`). It is server-side and
-  structured, with a schema version, freshness, `gaps` and `caveats`. Never let a model fetch brokerage data itself.
+- Feed models only `buildInvestmentContext(userId)` (`lib/terminal/context.server.ts`, schema `2.0`). It is
+  server-side and structured, with freshness, `gaps` and `caveats`. Never let a model fetch brokerage data itself.
+- Profile fundamental and qualitative criteria arrive marked `unverified`. A model may research them but must not
+  present them as checked unless it cites the data it checked them against.
+- Screen scores are ranking heuristics. Never let a model describe them as probabilities of success.
 - Refuse to brief, or say so prominently, when `freshness.broker.dataStatus` is not `fresh` or `demoData` is true.
 - Keep recommendations separate from actual orders. The terminal stays read-only towards IBKR.
-- Store each recommendation with the context snapshot id it was given, so it can be judged against what was known.
+- Store each recommendation with the context snapshot id it was given (`ContextSnapshot`, with SHA-256), so it can be
+  judged against what was known.
 - Investment journal, searchable research memory, and tracking how past plans and recommendations performed.
 
 ## 4. Change log
@@ -316,3 +322,163 @@ Requirements carried forward:
 - In development, restart `npm run dev` after changing schema fields or the sync import (`lib/ibkr/*.server.ts`).
   Hot reload keeps the old Mongoose model, which silently drops new fields. It also kept running the old import code
   for the service hook: seen live, where a fix showed no effect until a restart.
+
+### Phase 3 (2026-12-11)
+
+Deterministic analysis only: no LLM output, no recommendations, no orders. IBKR remains strictly read-only (the one
+new IBKR call, historical bars, reads data). Commits: `bb1e9bc` history service, `47a9040` analysis engine, `1fc9f87`
+screeners/profiles/mandates/sizing, `7ecf998` runs/scheduler/mandate ledger/context 2.0, `2eb1586` screener and
+Strategies UI, `1237ba2` Capital Deployment UI, `280156c` charts.
+
+**Historical prices** (`lib/market-history/`)
+
+- One provider per instrument, never mixed within a series (IBKR and Yahoo volumes differ: 8.5M vs 12.4M for the
+  same AAPL day). `auto` = Yahoo, else IBKR when the instrument has a conid. Selectable in Strategies → settings.
+- Only stocks, ETFs, funds and crypto. Mapping is one-to-one or refused with a reason: no lookalike listings, no
+  Binance USDT pairs as USD, no silent currency changes. An instrument recorded in GBP that Yahoo quotes in GBp is
+  refused. A bare watchlist symbol keeps the provider's currency exactly (e.g. `GBp`) with a warning; never
+  converted.
+- Prices are split-adjusted, not dividend-adjusted (Yahoo's `adjclose` is stored but unused). Shown everywhere a
+  source is shown, with provider, symbol, last bar date, fetch time and fresh/stale/unavailable status.
+- Cache: shared `PriceSeries` per provider+symbol, 2 years. Updates fetch the last month and merge. A full refetch
+  runs on a split, on any >0.5% disagreement in overlapping bars, and weekly. Failures keep the stored bars and record
+  the error. Refresh: every 15 min while the exchange is open, 12 h when closed, 5 min retry after a failure.
+- Freshness is judged against the exchange calendar's last completed session. NYSE holidays (incl. observed days,
+  Good Friday) and 13:00 early closes are modelled. Other exchanges: weekends and hours only, no holidays, so a
+  holiday there can show one day "stale".
+- Today's forming bar is never used for indicators; it is only the latest price.
+- Rate limits: Yahoo paced at 400 ms and 60/min; IBKR at 2.1 s plus the service's own 50 requests / 10 min pacer.
+  Retries with exponential backoff honour `Retry-After`, only for rate limits and outages.
+
+**Providers evaluated**
+
+| Provider | Cost | Daily history | Notes |
+| --- | --- | --- | --- |
+| Yahoo chart API | Free, no key | Yes, decades | Unofficial and undocumented; can change or block without notice. Primary source. |
+| Finnhub | Free key in use | Candles are paid only (403 on free) | Kept for quotes, profiles, earnings. |
+| IBKR `reqHistoricalData` | Free with the account; needs market data subscriptions per exchange | Yes | Verified on paper: 501 AAPL bars. Pacing limits; needs TWS/Gateway running. |
+| Tiingo, Polygon, EODHD, Alpha Vantage | Paid tiers for meaningful use | Yes | Not added: each needs a key and a subscription decision from you. The provider layer takes a new source in one file. |
+
+**Indicators** (`lib/analysis/indicators.ts`, `levels.ts`, `evaluate.ts`)
+
+- SMA, EMA (SMA seed), RSI and ATR (Wilder), MACD 12/26/9, relative volume (20-day, needs every prior volume),
+  historical volatility (sample stdev of log returns × √252), 52-week range by calendar date, drawdowns, slope of
+  SMA 50/200 over 20 sessions, crosses with sessions-below-before, breakout over the prior 50-session closing high,
+  relative strength vs a benchmark on shared dates only (3/6/12 months, 21-day change), rule-based trend label
+  (written out with each result), swing-point support/resistance clustered by 0.75 ATR, distances to planned entry,
+  planned stop and broker stops, and planned reward-to-risk (Phase 1 maths reused).
+- Anything the data cannot support is `null` and listed under `insufficient` with what it needs. Nothing is
+  estimated in its place.
+- Validation: the StockCharts RSI and moving-average worked examples (to their published 2 decimals), hand-worked
+  ATR/volatility/volume cases, and two years of real AAPL bars against an independent stdlib Python implementation
+  (`scripts/indicator_reference.py`) to 1e-9. **TA-Lib was not used**: installing it from PyPI was blocked by the
+  sandbox as a new third-party package, and I did not work around that. You can add it as a further cross-check.
+
+**Screeners** (`lib/analysis/screens.ts`)
+
+- Nine rules: approaching planned entry, oversold RSI, drawdown from the 52-week high, trend reversal (recent MACD
+  cross while below SMA 200 / downtrend), moving-average recovery (after N sessions below), relative strength
+  improving, breakout with volume confirmation, attractive planned reward-to-risk, holding needs risk review (no
+  stop, near a stop, downtrend, well below cost).
+- Thresholds and weights are configurable (defaults, overridden by your settings, then by a strategy profile); weight
+  0 turns a rule off. A rule that lacks data is listed as "could not evaluate", not counted as a miss.
+- Score = 100 × Σ(weight × strength) / Σ(weight of rules evaluated). A ranking heuristic: **not a probability**, and
+  technical signals say nothing about fundamental value. No score without fresh history, SMA 200, RSI and a price.
+- Profile fit (allowed trends, volatility ceiling) is reported, not used to hide rows.
+
+**Strategy profiles** (`lib/strategy/profiles.ts`): six editable templates (long-term quality, discounted growth,
+trend following, commodities and precious metals, speculative tech and crypto, capital preservation). Timeframe,
+benchmark, technical rules, position/sector/portfolio-risk limits, risk per trade, minimum R:R. Fundamental and
+qualitative criteria are stored as text and always `unverified`. Assignable to plans (stock page), watchlists
+(`ProfileAssignment`, so the upstream watchlist collections are untouched) and mandates. A plan's profile wins
+over its watchlist's.
+
+**Capital deployment** (`lib/deploy/`)
+
+- A mandate: budget, currency, start, horizon, minimum reserve, max position / sector / aggregate risk, risk per
+  trade (% of budget, equity or remaining, or a fixed amount), minimum R:R, eligible watchlists and types, strategy
+  profile, optional daily/weekly pacing, funding accounts, priority, and what sales return (nothing, cost, or full
+  proceeds).
+- Ledger: assigned holdings count at their cost when assigned (a fixed snapshot, FX fixed then); assigned fills
+  (directly or through their order) count as purchases and sales; assigned working buys count as committed. A fill
+  already inside an assigned holding's cost is excluded. Partial fills: the filled part is a purchase, only the
+  remainder is committed; a cancelled order commits nothing.
+- **No double counting**: a holding, order (permId) or fill (execId) can belong to one mandate only (unique index). A
+  fill's own assignment wins over its order's.
+- **Cash**: deployable = the funding accounts' cash minus every pending buy, shared between mandates once, in
+  priority order. Buying power and margin are never used.
+- **Paper and live never mix**: a mandate's accounts must be all paper, or all real money (live IBKR and manual).
+  Accounts whose environment is unknown are refused until synced. Only items from a mandate's own accounts can be
+  assigned.
+- Pacing accrues per day/week from the start date; unused allowance rolls forward. Not deploying is valid.
+- Assignment is manual, from the reconciliation list (holdings, working buys, fills from the last 90 days).
+
+**Position sizing** (`lib/deploy/sizing.ts`): quantity by risk budget, by allocation room (max position less
+existing exposure in the mandate), and by deployable capital; the smallest binds. Includes fees (per unit, % of
+value, minimum per order, both legs), slippage on both fills, FX (refused without a rate rather than assuming 1:1),
+multipliers and quantity steps (fractional for crypto). Long and short (short capital is notional; margin varies).
+Options, futures, bonds and other types are refused as unsupported. Risk at the stop is an estimate, not a
+guaranteed maximum loss. Illustrative only: nothing is ever sent to the broker.
+
+**Charts**: TradingView widgets kept. New Lightweight Charts (`lightweight-charts` 5.4.0, Apache-2.0, one dependency)
+on each stock page: daily candles, SMA 20/50/200; your planned entry, stop and target **dashed**; average cost, IBKR
+stops, working orders and attached bracket exits **solid**; fills as markers; paper items labelled. Plus an analysis
+panel computed by the same function as the screener.
+
+**Runs and scheduling** (`lib/analysis/run.server.ts`, `schedule.ts`, `scheduler.server.ts`, `instrumentation.ts`)
+
+- Universe: holdings (one row per account: paper and live never merge), open plans, the watchlist and named lists.
+- Run analysis now (Opportunities), or scheduled pre-market / intraday / post-market slots on a chosen exchange
+  calendar, in its time zone (DST handled), skipping holidays and respecting early closes. Default: off; when on,
+  60 min before the open and 30 min after the close.
+- One run per user at a time: a 10-minute lease in `JobLock`, renewed while running. Each scheduled slot runs once
+  (unique slot id). Progress, counts, errors and results are kept in `ScreenRun` (about 13 months).
+- The scheduler runs inside the Next.js server process, started by `instrumentation.ts`, not in the browser. Turn it
+  off with `MWT_SCHEDULER=off`. It does not run on Cloudflare Workers.
+- **Mac sleep or server stopped**: nothing runs. On waking, a slot still inside its grace window runs (pre-market
+  90 min, post-market 3 h, intraday until the next slot); older slots are skipped, not replayed. A run cut off by
+  sleep is marked "interrupted" when the next run starts. To run reliably, keep the Mac awake during market hours
+  (e.g. `caffeinate -s` while on power, or Energy settings) and keep `npm run dev`/`npm start` running.
+
+**Investment context 2.0** (`lib/terminal/context.server.ts`): adds account environments, named watchlists, the
+latest analysis per instrument (indicators, levels, screens, insufficient data), strategy profiles with unverified
+criteria, mandates with their ledgers, illustrative sizing per open plan, and history freshness. After every run an
+immutable `ContextSnapshot` is stored with its SHA-256. Not exposed to the browser or any API route.
+
+**Testing**
+
+- Unit: 432 passing (11 opt-in live tests skipped by default), including indicators vs references, insufficient data,
+  provider failures, rate limits and retries, staleness and calendars, screeners, profiles, sizing (FX, multipliers,
+  shorts, fees, increments, unsupported types), mandates (partial fills, cancellations, recycling, pacing, several
+  mandates sharing cash), schedule (DST, holidays, early closes, grace windows), paper/live compatibility.
+- Live DB (`LIVE_MARKET_DATA=1`): history cache with Yahoo, the lease lock, a full manual run with its context
+  snapshot, refusal of overlapping runs and repeated slots, unique assignments, and a mandate ledger. Passing.
+- Browser (Playwright, headless Chrome, two fresh users): 30/30 checks across Strategies, Opportunities (run,
+  progress, filters, details, run history, overlap refusal), Capital Deployment (create, pacing, assignment counted
+  once, sizing, unsupported types), Command Center panels, the stock page chart and panel, and isolation between
+  users. One run (the first after a server restart) reported a React hydration warning on /deployment; three later
+  runs were clean and I could not reproduce it.
+- Read-only check against the paper account (no writes): holdings were evaluated from Yahoo history together with
+  their IBKR stops, the account was recognised as paper, uncommitted cash was net of pending buys, and recent fills
+  were listed for assignment. (Account figures are deliberately not recorded here.)
+- Python service: 32 passing. tsc clean. ESLint: no problems in new code (5 errors and 39 warnings remain in upstream
+  files).
+
+**To do on your side**
+
+- Restart `ibkr-service` to get the new `/history` route (only needed for IBKR as a history source).
+- Restart `npm run dev` after pulling: new models and `instrumentation.ts`.
+
+**Known limitations (Phase 3)**
+
+- Yahoo is unofficial; if it blocks or changes, history becomes stale/unavailable (shown as such) until another
+  provider is configured.
+- Holiday calendars exist for US exchanges only.
+- Dividend-adjusted returns are not used; total-return comparisons around ex-dividend dates are slightly off.
+- Mandate amounts in a currency other than the mandate's are converted at current FX, except assigned holdings
+  (fixed at assignment). This is labelled on the card.
+- Sale returns under the "cost" rule use the mandate's average cost of what it bought; with partial assignments this
+  is an approximation.
+- Mandate risk for a holding with a broker stop is the stop risk pro rata to the mandate's share of the position.
+- The scheduler needs the server process to be running and awake (see above).
+- Sizing does not model margin, borrow costs for shorts, or options/futures.
