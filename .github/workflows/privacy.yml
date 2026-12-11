@@ -1,0 +1,28 @@
+name: Privacy and secret scan
+
+# Backstop for the local pre-commit/pre-push hooks (which `--no-verify` can skip): fails the run when a commit
+# introduces a credential, an environment file, a statement export or a real-looking brokerage account id.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Terminal privacy check (whole tree)
+        run: node scripts/privacy-check.mjs --all
+      - name: Gitleaks (commits in this push or pull request)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
